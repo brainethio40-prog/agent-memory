@@ -1,0 +1,113 @@
+/** A stored fact after extraction, or an updated fact. */
+export interface MemoryRecord {
+  id: string;
+  userId: string;
+  content: string;
+  metadata: Record<string, unknown>;
+  /** 0..1. Higher values survive decay longer. */
+  importance: number;
+  createdAt: Date;
+  updatedAt: Date;
+  lastAccessedAt: Date;
+  embedding: number[];
+}
+
+export interface AddInput {
+  userId: string;
+  /** Raw conversation text. Facts are extracted unless extractFacts is false. */
+  content: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SearchInput {
+  userId: string;
+  query: string;
+  /** Defaults to 5. */
+  limit?: number;
+}
+
+export interface ScoreBreakdown {
+  similarity: number;
+  recency: number;
+  importance: number;
+  total: number;
+}
+
+export interface SearchResult {
+  memory: MemoryRecord;
+  score: ScoreBreakdown;
+}
+
+export interface DeleteInput {
+  id?: string;
+  /** When set without id, deletes every memory for this user. */
+  userId?: string;
+}
+
+export interface DecayOptions {
+  userId?: string;
+  /** Memories below this importance after decay are deleted. Default 0.05. */
+  minImportance?: number;
+}
+
+export interface RankWeights {
+  similarity: number;
+  recency: number;
+  importance: number;
+}
+
+export interface MemoryConfig {
+  llm?: LLMAdapter;
+  embeddings?: EmbeddingAdapter;
+  storage?: StorageAdapter;
+  /** Used when storage is omitted. Default "./agent-memory.db". */
+  dbPath?: string;
+  rankWeights?: Partial<RankWeights>;
+  /** Extract key facts with the LLM before storing. Default true. */
+  extractFacts?: boolean;
+  /** Lightly decay memories during search. Default true. */
+  autoDecay?: boolean;
+}
+
+/** Any chat model that can return a completion string. */
+export interface LLMAdapter {
+  complete(input: { system?: string; prompt: string }): Promise<string>;
+}
+
+/** Any embedding model. */
+export interface EmbeddingAdapter {
+  dimensions(): number;
+  embed(texts: string[]): Promise<number[][]>;
+}
+
+/** Persistence for memory records. Postgres/pgvector can implement this later. */
+export interface StorageAdapter {
+  init?(): Promise<void>;
+  insert(record: MemoryRecord): Promise<void>;
+  update(
+    id: string,
+    patch: Partial<Omit<MemoryRecord, "id" | "userId">>,
+  ): Promise<void>;
+  delete(id: string): Promise<boolean>;
+  deleteByUser(userId: string): Promise<number>;
+  get(id: string): Promise<MemoryRecord | null>;
+  listByUser(userId: string): Promise<MemoryRecord[]>;
+  /** Optional full scan used by decay() when no userId is given. */
+  listAll?(): Promise<MemoryRecord[]>;
+  /**
+   * Return candidate memories for a user, nearest first.
+   * SQLite stores vectors and scores them in process for v1.
+   */
+  searchByEmbedding(
+    userId: string,
+    embedding: number[],
+    limit: number,
+  ): Promise<Array<{ record: MemoryRecord; similarity: number }>>;
+  close?(): Promise<void>;
+}
+
+/** A fact produced by the extractor before it is stored. */
+export interface ExtractedFact {
+  content: string;
+  importance: number;
+}
