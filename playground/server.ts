@@ -13,6 +13,7 @@ import {
   type MemoryRecord,
   type SearchResult,
 } from "../src/index.js";
+import { AuthStore } from "./auth.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), "public");
@@ -43,6 +44,7 @@ const providers: Providers = {
 };
 
 const storage = new SqliteStorage(join(root, "playground", "playground.db"));
+const auth = new AuthStore(join(root, "playground", "accounts.db"));
 let llm = makeLlm();
 let embeddings = makeEmbeddings();
 let memory: Memory = createMemory({ llm, embeddings, storage });
@@ -92,12 +94,6 @@ function makeEmbeddings(): EmbeddingAdapter {
   });
 }
 
-function rebuildMemory(): void {
-  llm = makeLlm();
-  embeddings = makeEmbeddings();
-  memory = createMemory({ llm, embeddings, storage });
-}
-
 function loadDotEnv(path: string): void {
   if (!existsSync(path)) return;
   for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
@@ -115,7 +111,8 @@ function loadDotEnv(path: string): void {
 }
 
 function json(res: ServerResponse, code: number, body: unknown): void {
-  res.writeHead(code, { "content-type": "application/json; charset=utf-8" });
+  res.setHeader("content-type", "application/json; charset=utf-8");
+  res.writeHead(code);
   res.end(JSON.stringify(body));
 }
 
@@ -185,11 +182,11 @@ async function handleChat(userId: string, message: string) {
     .join("\n");
 
   const reply = await llm.complete({
-    system: `You are Claude, a helpful assistant.
+    system: `You are Mahder (ማህደር), a helpful personal assistant with long-term memory.
 Use recalled facts only as silent context. Answer the user's question directly and naturally.
 Never mention memories, scores, that something was stored, or that the user asked you to share it.
 Do not add disclaimers like "you asked, so I'm sharing it" or "I won't bring that up unless you ask."
-If a fact is relevant, just state it. Be concise.
+If a fact is relevant, just state it. Be concise. You are Mahder, not any other assistant brand.
 
 Recalled facts:
 ${memoryBlock}`,
@@ -217,69 +214,122 @@ const server = createServer(async (req, res) => {
 
   try {
     if (req.method === "GET" && url.pathname === "/api/status") {
-      json(res, 200, statusBody());
+      json(res, 200, { ...statusBody(), google: auth.googleEnabled(), product: "Mahder" });
       return;
     }
 
-    if (req.method === "POST" && url.pathname === "/api/settings") {
-      const payload = JSON.parse(await readBody(req)) as Partial<Providers>;
-      if (typeof payload.apiKey === "string") providers.apiKey = payload.apiKey.trim();
-      if (typeof payload.baseUrl === "string" && payload.baseUrl.trim()) {
-        providers.baseUrl = payload.baseUrl.trim().replace(/\/$/, "");
+    if (req.method === "GET" && url.pathname === "/api/me") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
       }
-      if (typeof payload.chatModel === "string" && payload.chatModel.trim()) {
-        providers.chatModel = payload.chatModel.trim();
+      json(res, 200, me);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/auth/register") {
+      const payload = JSON.parse(await readBody(req)) as { email?: string; password?: string; name?: string };
+      const user = await auth.register(payload.email ?? "", payload.password ?? "", payload.name ?? "");
+      auth.createSession(user.id, res, isSecure(req));
+      json(res, 200, user);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/auth/login") {
+      const payload = JSON.parse(await readBody(req)) as { email?: string; password?: string };
+      const user = await auth.login(payload.email ?? "", payload.password ?? "");
+      auth.createSession(user.id, res, isSecure(req));
+      json(res, 200, user);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+      auth.clearSession(req, res);
+      json(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/auth/google") {
+      if (!auth.googleEnabled()) {
+        res.writeHead(302, { location: "/?error=google" });
+        res.end();
+        return;
       }
-      if (typeof payload.embeddingModel === "string" && payload.embeddingModel.trim()) {
-        providers.embeddingModel = payload.embeddingModel.trim();
-      }
-      rebuildMemory();
-      json(res, 200, statusBody());
+      const state = crypto.randomUUID();
+      res.setHeader("Set-Cookie", `mahder_oauth=${state}; HttpOnly; Path=/; Max-Age=600; SameSite=Lax`);
+      res.writeHead(302, { location: auth.googleAuthUrl(req, state) });
+      res.end();
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/auth/google/callback") {
+      const code = url.searchParams.get("code") ?? "";
+      const profile = await auth.googleProfile(req, code);
+      const user = await auth.upsertGoogle(profile);
+      auth.createSession(user.id, res, isSecure(req));
+      res.writeHead(302, { location: "/" });
+      res.end();
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/memories") {
-      const userId = url.searchParams.get("userId") || "demo-user";
-      json(res, 200, { memories: await listMemories(userId) });
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
+      json(res, 200, { memories: await listMemories(me.id) });
       return;
     }
 
     if (req.method === "DELETE" && url.pathname === "/api/memories") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
       const id = url.searchParams.get("id");
-      const userId = url.searchParams.get("userId") || "demo-user";
       if (id) {
         json(res, 200, { removed: await memory.delete({ id }) });
         return;
       }
-      const removed = await memory.delete({ userId });
-      sessions.delete(userId);
+      const removed = await memory.delete({ userId: me.id });
+      sessions.delete(me.id);
       json(res, 200, { removed });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/decay") {
-      const payload = JSON.parse(await readBody(req) || "{}") as { userId?: string };
-      const userId = payload.userId?.trim() || "demo-user";
-      const faded = await memory.decay({ userId });
-      json(res, 200, { faded, memories: await listMemories(userId) });
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
+      const faded = await memory.decay({ userId: me.id });
+      json(res, 200, { faded, memories: await listMemories(me.id) });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/api/chat") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
       if (!ready()) {
         json(res, 503, {
-          error: "Add an OpenAI-compatible API key in Settings, or point the base URL at a local server.",
+          error: "The demo is not connected to a model yet.",
         });
         return;
       }
-      const payload = JSON.parse(await readBody(req)) as { userId?: string; message?: string };
-      const userId = payload.userId?.trim() || "demo-user";
+      const payload = JSON.parse(await readBody(req)) as { message?: string };
       const message = payload.message?.trim() ?? "";
       if (!message) {
         json(res, 400, { error: "message is required" });
         return;
       }
-      json(res, 200, await handleChat(userId, message));
+      json(res, 200, await handleChat(me.id, message));
       return;
     }
 
@@ -304,6 +354,10 @@ const server = createServer(async (req, res) => {
     json(res, 500, { error: message });
   }
 });
+
+function isSecure(req: IncomingMessage): boolean {
+  return (req.headers["x-forwarded-proto"] as string) === "https" || Boolean(process.env.PUBLIC_URL?.startsWith("https"));
+}
 
 await storage.init();
 

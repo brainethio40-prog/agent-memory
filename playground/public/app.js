@@ -1,4 +1,3 @@
-const USER_ID = "demo-user";
 const stage = document.getElementById("stage");
 const thread = document.getElementById("thread");
 const empty = document.getElementById("empty");
@@ -8,17 +7,44 @@ const send = document.getElementById("send");
 const greetText = document.getElementById("greetText");
 const modelLabel = document.getElementById("modelLabel");
 const chatList = document.getElementById("chatList");
-const settingsDlg = document.getElementById("settings");
-const settingsForm = document.getElementById("settingsForm");
+const gate = document.getElementById("gate");
+const app = document.getElementById("app");
+const authForm = document.getElementById("authForm");
+const authError = document.getElementById("authError");
+const authToggle = document.getElementById("authToggle");
+const authSubmit = document.getElementById("authSubmit");
+const authName = document.getElementById("authName");
+const googleBtn = document.getElementById("googleBtn");
+const orRow = document.getElementById("orRow");
 
+let me = null;
+let mode = "register";
 let inner = null;
-const chats = JSON.parse(localStorage.getItem("am-chats") || "[]");
+const chats = [];
 
-function hourGreeting() {
+function firstName(name) {
+  return (name || "there").trim().split(/\s+/)[0];
+}
+
+function hourGreeting(name) {
   const h = new Date().getHours();
-  if (h < 12) return "Good morning, Aymen";
-  if (h < 18) return "Good afternoon, Aymen";
-  return "Good evening, Aymen";
+  const who = firstName(name);
+  if (h < 12) return `Good morning, ${who}`;
+  if (h < 18) return `Good afternoon, ${who}`;
+  return `Good evening, ${who}`;
+}
+
+function showUser(user) {
+  me = user;
+  gate.hidden = true;
+  app.hidden = false;
+  greetText.textContent = hourGreeting(user.name);
+  document.getElementById("accountName").textContent = user.name;
+  document.getElementById("accountEmail").textContent = user.email;
+  document.getElementById("avatar").textContent = (user.name[0] || "M").toUpperCase();
+  document.getElementById("accountHint").textContent = user.email;
+  renderChats();
+  input.focus();
 }
 
 function renderMd(text) {
@@ -48,11 +74,8 @@ function addMessage(role, text, extra = "") {
   const wrap = ensureThread();
   const el = document.createElement("div");
   el.className = `msg ${role} ${extra}`.trim();
-  if (role === "assistant" && extra !== "error") {
-    el.append(renderMd(text));
-  } else {
-    el.textContent = text;
-  }
+  if (role === "assistant" && extra !== "error") el.append(renderMd(text));
+  else el.textContent = text;
   wrap.append(el);
   thread.scrollTop = thread.scrollHeight;
   return el;
@@ -68,45 +91,22 @@ function setTyping(on) {
   thread.scrollTop = thread.scrollHeight;
 }
 
-function saveChats() {
-  localStorage.setItem("am-chats", JSON.stringify(chats.slice(0, 24)));
-  renderChats();
-}
-
 function renderChats() {
   chatList.innerHTML = "";
-  const items = chats.length
-    ? chats
-    : [{ title: "New chat", active: true }];
+  const items = chats.length ? chats : [{ title: "New chat", active: true }];
   for (const chat of items) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chat-item" + (chat.active ? " active" : "");
-    btn.innerHTML = `<svg viewBox="0 0 24 24"><path d="m12 3 2.1 6.4H21l-5.3 3.9 2 6.5L12 16.4 6.3 19.8l2-6.5L3 9.4h6.9z"/></svg>`;
-    btn.append(document.createTextNode(chat.title));
+    btn.textContent = chat.title;
     chatList.append(btn);
   }
-}
-
-function titleFrom(message) {
-  return message.length > 42 ? `${message.slice(0, 42)}…` : message;
 }
 
 function resizeInput() {
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
   send.disabled = !input.value.trim();
-}
-
-async function loadStatus() {
-  const res = await fetch("/api/status");
-  const data = await res.json();
-  document.getElementById("baseUrl").value ||= data.baseUrl || "";
-  document.getElementById("chatModel").value ||= data.model || "";
-  document.getElementById("embeddingModel").value ||= data.embeddings || "";
-  if (data.model) {
-    modelLabel.textContent = data.model;
-  }
 }
 
 function resetChat() {
@@ -120,6 +120,40 @@ function resetChat() {
   input.focus();
 }
 
+function fail(msg) {
+  authError.hidden = false;
+  authError.textContent = msg;
+}
+
+authToggle.addEventListener("click", () => {
+  mode = mode === "register" ? "login" : "register";
+  authName.hidden = mode === "login";
+  authName.required = mode === "register";
+  authSubmit.textContent = mode === "register" ? "Create account" : "Sign in";
+  authToggle.textContent =
+    mode === "register" ? "Already have an account? Sign in" : "New here? Create an account";
+  authError.hidden = true;
+});
+
+authForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  authError.hidden = true;
+  const body = {
+    email: document.getElementById("authEmail").value,
+    password: document.getElementById("authPassword").value,
+    name: authName.value,
+  };
+  const path = mode === "register" ? "/api/auth/register" : "/api/auth/login";
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) return fail(data.error || "Could not sign in");
+  showUser(data);
+});
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const message = input.value.trim();
@@ -127,17 +161,15 @@ form.addEventListener("submit", async (e) => {
   input.value = "";
   resizeInput();
   addMessage("user", message);
-  if (!chats[0] || chats[0].placeholder) {
-    chats.unshift({ title: titleFrom(message), active: true });
-    saveChats();
-  }
+  if (!chats[0]) chats.unshift({ title: message.slice(0, 42), active: true });
+  renderChats();
   send.disabled = true;
   setTyping(true);
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ userId: USER_ID, message }),
+      body: JSON.stringify({ message }),
     });
     const data = await res.json();
     setTyping(false);
@@ -153,38 +185,32 @@ form.addEventListener("submit", async (e) => {
 });
 
 document.getElementById("newChat").addEventListener("click", resetChat);
-document.getElementById("settingsBtn").addEventListener("click", () => settingsDlg.showModal());
-document.getElementById("modelBtn").addEventListener("click", () => settingsDlg.showModal());
-
-settingsForm.addEventListener("submit", async (e) => {
-  const submitter = e.submitter;
-  if (submitter?.value !== "save") return;
-  e.preventDefault();
-  const res = await fetch("/api/settings", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      apiKey: document.getElementById("apiKey").value,
-      baseUrl: document.getElementById("baseUrl").value,
-      chatModel: document.getElementById("chatModel").value,
-      embeddingModel: document.getElementById("embeddingModel").value,
-    }),
-  });
-  const data = await res.json();
-  if (data.model) modelLabel.textContent = data.model;
-  settingsDlg.close();
+document.getElementById("accountBtn").addEventListener("click", () => {
+  document.getElementById("accountDlg").showModal();
+});
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  await fetch("/api/auth/logout", { method: "POST" });
+  location.reload();
 });
 
 input.addEventListener("input", resizeInput);
 input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
+  if (e.key === "Enter" && !e.ShiftKey && !e.shiftKey) {
     e.preventDefault();
     form.requestSubmit();
   }
 });
 
-greetText.textContent = hourGreeting();
-renderChats();
-loadStatus();
+async function boot() {
+  const status = await fetch("/api/status").then((r) => r.json());
+  if (status.model) modelLabel.textContent = "Mahder";
+  if (status.google) {
+    googleBtn.hidden = false;
+    orRow.hidden = false;
+  }
+  const meRes = await fetch("/api/me");
+  if (meRes.ok) showUser(await meRes.json());
+}
+
+boot();
 resizeInput();
-input.focus();

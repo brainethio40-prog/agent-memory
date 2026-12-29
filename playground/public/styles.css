@@ -579,6 +579,106 @@ textarea::placeholder {
   color: #1f1e1d;
 }
 
+.gate {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  padding: 24px;
+}
+
+.gate-card {
+  width: min(420px, 100%);
+  background: var(--sidebar);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 28px 24px;
+}
+
+.gate .kicker {
+  margin: 0;
+  color: var(--spark);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+
+.gate h1 {
+  margin: 10px 0 8px;
+  font: 400 32px/1.15 Newsreader, Georgia, serif;
+}
+
+.gate .lede {
+  color: var(--muted);
+  margin: 0 0 18px;
+  font-size: 14px;
+}
+
+.google {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  border-radius: 12px;
+  padding: 11px;
+  background: #eceae4;
+  color: #1f1e1d;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.or {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  margin: 14px 0;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-form input {
+  border: 1px solid var(--line);
+  background: #1f1e1d;
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+
+.auth-form button,
+#logoutBtn {
+  background: var(--spark);
+  color: #fff;
+  border: 0;
+  border-radius: 10px;
+  padding: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-error {
+  color: #e8b4aa;
+  font-size: 13px;
+  margin: 0;
+}
+
+.linkish {
+  width: 100%;
+  margin-top: 12px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.shell[hidden],
+.gate[hidden] {
+  display: none !important;
+}
+
 @media (max-width: 860px) {
   .shell {
     grid-template-columns: 1fr;

@@ -65,7 +65,7 @@ Try it in the browser before installing:
 
 **https://playground.hisabselet.com**
 
-Tell the agent a fact, then ask it later. Memory is extracted and recalled by this library.
+Sign in with email or Google. The demo is **Mahder** (ማህደር) — an archive / memory vault. Each account keeps its own memories.
 
 ## Playground (local)
 
@@ -73,7 +73,7 @@ Tell the agent a fact, then ask it later. Memory is extracted and recalled by th
 pnpm playground
 ```
 
-Open `http://127.0.0.1:5178`. Paste an OpenAI-compatible key in **Settings**, or copy `.env.example` to `.env` first.
+Open `http://127.0.0.1:5178`. Copy `.env.example` to `.env` and set an OpenAI-compatible key. Optional: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `PUBLIC_URL` for Google sign-in.
 
 ## Develop
 

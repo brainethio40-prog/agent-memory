@@ -17,5 +17,5 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["src", "tests", "examples", "scripts", "playground/server.ts", "tsup.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "examples", "scripts", "playground/server.ts", "playground/auth.ts", "tsup.config.ts", "vitest.config.ts"]
 }
