@@ -675,7 +675,8 @@ textarea::placeholder {
 }
 
 .shell[hidden],
-.gate[hidden] {
+.gate[hidden],
+[hidden] {
   display: none !important;
 }
 
