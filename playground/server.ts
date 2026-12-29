@@ -111,8 +111,12 @@ function loadDotEnv(path: string): void {
 }
 
 function json(res: ServerResponse, code: number, body: unknown): void {
-  res.setHeader("content-type", "application/json; charset=utf-8");
-  res.writeHead(code);
+  const cookies = res.getHeader("Set-Cookie");
+  const headers: Record<string, string | number | string[]> = {
+    "content-type": "application/json; charset=utf-8",
+  };
+  if (cookies) headers["Set-Cookie"] = cookies as string | string[];
+  res.writeHead(code, headers);
   res.end(JSON.stringify(body));
 }
 
@@ -348,6 +352,12 @@ const server = createServer(async (req, res) => {
     if (message.includes("ENOENT")) {
       res.writeHead(404);
       res.end("Not found");
+      return;
+    }
+    const authFail =
+      /email|password|account|sign-in|Google/i.test(message) && !message.includes("ENOENT");
+    if (authFail) {
+      json(res, 400, { error: message });
       return;
     }
     console.error(err);

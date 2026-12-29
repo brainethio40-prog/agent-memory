@@ -146,6 +146,7 @@ authForm.addEventListener("submit", async (e) => {
   const path = mode === "register" ? "/api/auth/register" : "/api/auth/login";
   const res = await fetch(path, {
     method: "POST",
+    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -168,6 +169,7 @@ form.addEventListener("submit", async (e) => {
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
+      credentials: "include",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message }),
     });
@@ -189,7 +191,7 @@ document.getElementById("accountBtn").addEventListener("click", () => {
   document.getElementById("accountDlg").showModal();
 });
 document.getElementById("logoutBtn").addEventListener("click", async () => {
-  await fetch("/api/auth/logout", { method: "POST" });
+  await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
   location.reload();
 });
 
@@ -202,13 +204,13 @@ input.addEventListener("keydown", (e) => {
 });
 
 async function boot() {
-  const status = await fetch("/api/status").then((r) => r.json());
+  const status = await fetch("/api/status", { credentials: "include" }).then((r) => r.json());
   if (status.model) modelLabel.textContent = "Mahder";
   if (status.google) {
     googleBtn.hidden = false;
     orRow.hidden = false;
   }
-  const meRes = await fetch("/api/me");
+  const meRes = await fetch("/api/me", { credentials: "include" });
   if (meRes.ok) showUser(await meRes.json());
 }
 
