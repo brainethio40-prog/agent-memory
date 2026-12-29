@@ -59,6 +59,22 @@ Use `InMemoryStorage` in tests. The default `createMemory()` store is SQLite at 
 
 Copy `.env.example` to `.env` and fill in the keys you use. Never commit real keys.
 
+## Live demo
+
+Try it in the browser before installing:
+
+**https://playground.hisabselet.com**
+
+Tell the agent a fact, then ask it later. Memory is extracted and recalled by this library.
+
+## Playground (local)
+
+```bash
+pnpm playground
+```
+
+Open `http://127.0.0.1:5178`. Paste an OpenAI-compatible key in **Settings**, or copy `.env.example` to `.env` first.
+
 ## Develop
 
 ```bash
@@ -67,6 +83,7 @@ pnpm lint
 pnpm build
 pnpm test
 pnpm benchmark
+pnpm playground
 ```
 
 Unit tests use a mock LLM and run offline. The integration test talks to LM Studio at `http://localhost:1234/v1` and skips when that server is down.

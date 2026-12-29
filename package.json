@@ -35,7 +35,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:integration": "vitest run tests/integration",
-    "benchmark": "tsx scripts/benchmark.ts"
+    "benchmark": "tsx scripts/benchmark.ts",
+    "playground": "node --experimental-transform-types --import ./playground/ts-resolve.mjs playground/server.ts",
+    "start": "node --experimental-transform-types --import ./playground/ts-resolve.mjs playground/server.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
