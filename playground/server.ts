@@ -9,6 +9,7 @@ import {
   createMahder,
   durationHint,
   looksLikeForget,
+  looksLikeForgetTheForget,
   looksLikeMemoryMeta,
   MockEmbeddings,
   OpenAICompatibleEmbeddings,
@@ -197,16 +198,36 @@ async function handleChat(
 ) {
   const sessionKey = `${userId}:${options.lane}`;
   const history = sessions.get(sessionKey) ?? [];
+  if (options.memoryEnabled && looksLikeForgetTheForget(message)) {
+    const kept = history.filter(
+      (row) => !looksLikeForget(row.content) && !looksLikeMemoryMeta(row.content),
+    );
+    sessions.set(sessionKey, kept);
+    const reply = "Okay. I will not bring that up.";
+    return {
+      reply,
+      memoryEnabled: true,
+      forgot: true,
+      deletion: null,
+      recalled: [],
+      saved: [],
+      memories: await listMemories(userId),
+    };
+  }
   if (options.memoryEnabled && looksLikeForget(message)) {
     const deletion = await memory.forget({ userId, utterance: message });
     const names = deletion.contents.length
       ? deletion.contents.map((row) => `“${row}”`).join("; ")
       : "nothing matching";
     const reply = deletion.removed
-      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}.`
-      : "I did not find a stored memory matching that. Nothing was kept that I could delete.";
-    history.push({ role: "user", content: message }, { role: "assistant", content: reply });
-    sessions.set(sessionKey, history.slice(-40));
+      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}.`
+      : "Okay. There was nothing left in the vault to remove.";
+    if (deletion.query === "*" || deletion.removed > 0) {
+      sessions.set(sessionKey, []);
+    } else {
+      history.push({ role: "user", content: message }, { role: "assistant", content: reply });
+      sessions.set(sessionKey, history.slice(-40));
+    }
     return {
       reply,
       memoryEnabled: true,
@@ -277,7 +298,7 @@ async function handleChat(
   const system = options.memoryEnabled
     ? `You are Mahder (ማህደር), a capable assistant. Stored memories are extra context, not a cage.
 Current date and time: ${clock}
-- For personal details (name, city, preferences), use recalled facts if they exist. If they do not, say you do not have that stored — then still help with anything else.
+- For personal details (name, city, preferences), use recalled facts if they exist. If they do not, say you do not have that stored — one short line, then still help with anything else. Do not mention that the user asked you to delete things unless they ask how forgetting works.
 - For general questions (today's date, language, ideas, how-to), answer with your own knowledge. Empty memory does not mean you cannot answer.
 - Never refuse a normal question because the user asked you to forget personal facts.
 - Do not dump a list of memories on a greeting. Greet briefly.

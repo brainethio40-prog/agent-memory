@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MockEmbeddings } from "../../src/adapters/embeddings/mock.js";
 import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
+import { looksLikeForget, looksLikeForgetTheForget } from "../../src/core/forget.js";
 import { createMahder, createMemory } from "../../src/core/memory.js";
 import { createScriptedLLM } from "../helpers/scripted-llm.js";
 
@@ -12,6 +13,20 @@ function setup() {
     autoDecay: false,
   });
 }
+
+describe("forget intent", () => {
+  it("treats vault wipes as forget, not follow-up chat", () => {
+    expect(looksLikeForget("erase the information i gave you from your memory")).toBe(true);
+    expect(looksLikeForget("forget what I told you about tea")).toBe(true);
+    expect(looksLikeForget("also don't remember that I said delete those informations too")).toBe(
+      false,
+    );
+    expect(looksLikeForgetTheForget("also don't remember that I said delete those informations too")).toBe(
+      true,
+    );
+    expect(looksLikeForget("then where did you stored this information")).toBe(false);
+  });
+});
 
 describe("Memory", () => {
   it("exports createMahder as an alias of createMemory", () => {

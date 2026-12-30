@@ -8,7 +8,8 @@ Return JSON only:
 or
 {"forget":true,"query":"short search phrase for the facts to remove"}
 If they say forget everything about them, use query "*".
-If they are not asking to forget, forget is false.`;
+If they are not asking to forget stored facts, forget is false.
+If they only want you to stop talking about a previous delete request, forget is false.`;
 
 /** Talk about deleting/remembering, not a durable user fact. */
 export function looksLikeMemoryMeta(text: string): boolean {
@@ -17,9 +18,26 @@ export function looksLikeMemoryMeta(text: string): boolean {
   );
 }
 
-export function looksLikeForget(utterance: string): boolean {
-  return /\b(forget|unlearn|erase|wipe|clear|remove (the |all )?(information|memories|facts)|delete (that|this|what|the|my|it)|don't remember|do not remember|never happened|from your memory)\b/i.test(
+/** User wants the assistant to drop the *fact that they asked to forget*, not run delete again. */
+export function looksLikeForgetTheForget(utterance: string): boolean {
+  return /\b((don't|do not) remember that i (said|asked)|(forget|don't mention) (that )?i (asked|said).*(delete|forget|erase|remove)|forget (that )?you deleted|don't remember that i said delete)\b/i.test(
     utterance,
+  );
+}
+
+export function looksLikeForget(utterance: string): boolean {
+  if (looksLikeForgetTheForget(utterance)) {
+    return false;
+  }
+  return (
+    /\bforget what i (told|gave) you\b/i.test(utterance) ||
+    /\bforget about\b/i.test(utterance) ||
+    /\b(erase|wipe|unlearn|forget) (all |everything |this |that |the |my )?(information|memories|facts|what)\b/i.test(
+      utterance,
+    ) ||
+    /\b(remove|erase|delete) .*(from your memory)\b/i.test(utterance) ||
+    /\b(wipe|clear) (my |the |all )?memor/i.test(utterance) ||
+    /\berase the information i gave\b/i.test(utterance)
   );
 }
 
