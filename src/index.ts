@@ -1,4 +1,4 @@
-export { createMemory, Memory } from "./core/memory.js";
+export { createMahder, createMemory, Memory } from "./core/memory.js";
 export type {
   AddInput,
   DecayOptions,

@@ -1,6 +1,6 @@
 import { MockEmbeddings } from "../src/adapters/embeddings/mock.js";
 import { InMemoryStorage } from "../src/adapters/storage/memory.js";
-import { createMemory } from "../src/core/memory.js";
+import { createMahder } from "../src/core/memory.js";
 import { createScriptedLLM } from "../tests/helpers/scripted-llm.js";
 
 const conversation = [
@@ -19,7 +19,7 @@ const questions = [
   { query: "allergic to peanuts", expect: "peanuts" },
 ];
 
-const memory = createMemory({
+const memory = createMahder({
   llm: createScriptedLLM(),
   embeddings: new MockEmbeddings(),
   storage: new InMemoryStorage(),

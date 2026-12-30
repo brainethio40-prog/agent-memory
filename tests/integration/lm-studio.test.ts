@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OpenAICompatibleEmbeddings } from "../../src/adapters/embeddings/openai-compatible.js";
 import { OpenAICompatibleLLM } from "../../src/adapters/llm/openai-compatible.js";
 import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
-import { createMemory } from "../../src/core/memory.js";
+import { createMahder } from "../../src/core/memory.js";
 
 const baseUrl = process.env.LM_STUDIO_BASE_URL ?? "http://localhost:1234/v1";
 
@@ -33,7 +33,7 @@ describe("LM Studio integration", () => {
       model: process.env.OPENAI_EMBEDDING_MODEL ?? "local-model",
     });
 
-    const memory = createMemory({
+    const memory = createMahder({
       llm,
       embeddings,
       storage: new InMemoryStorage(),

@@ -60,7 +60,7 @@ export interface MemoryConfig {
   llm?: LLMAdapter;
   embeddings?: EmbeddingAdapter;
   storage?: StorageAdapter;
-  /** Used when storage is omitted. Default "./agent-memory.db". */
+  /** Used when storage is omitted. Default "./agent-mahder.db". */
   dbPath?: string;
   rankWeights?: Partial<RankWeights>;
   /** Extract key facts with the LLM before storing. Default true. */

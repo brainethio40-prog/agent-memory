@@ -22,7 +22,7 @@ function record(id: string, embedding: number[]): MemoryRecord {
 
 describe("SqliteStorage", () => {
   it("persists vectors and returns nearest memories", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "agent-memory-"));
+    const dir = mkdtempSync(join(tmpdir(), "agent-mahder-"));
     const storage = new SqliteStorage(join(dir, "test.db"));
     await storage.init();
 

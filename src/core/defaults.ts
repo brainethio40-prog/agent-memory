@@ -1,6 +1,6 @@
 import type { RankWeights } from "./types.js";
 
-export const DEFAULT_DB_PATH = "./agent-memory.db";
+export const DEFAULT_DB_PATH = "./agent-mahder.db";
 export const DEFAULT_SEARCH_LIMIT = 5;
 export const DEFAULT_MIN_IMPORTANCE = 0.05;
 export const DEFAULT_CANDIDATE_MULTIPLIER = 4;

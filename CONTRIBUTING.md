@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve agent-memory.
+Thanks for helping improve agent-mahder.
 
 ## Open an issue
 

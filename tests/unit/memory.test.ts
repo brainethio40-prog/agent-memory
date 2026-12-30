@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { MockEmbeddings } from "../../src/adapters/embeddings/mock.js";
 import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
-import { createMemory } from "../../src/core/memory.js";
+import { createMahder, createMemory } from "../../src/core/memory.js";
 import { createScriptedLLM } from "../helpers/scripted-llm.js";
 
 function setup() {
-  return createMemory({
+  return createMahder({
     llm: createScriptedLLM(),
     embeddings: new MockEmbeddings(),
     storage: new InMemoryStorage(),
@@ -14,6 +14,10 @@ function setup() {
 }
 
 describe("Memory", () => {
+  it("exports createMahder as an alias of createMemory", () => {
+    expect(createMahder).toBe(createMemory);
+  });
+
   it("extracts facts on add and recalls the relevant one", async () => {
     const memory = setup();
 
