@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  createMemory,
+  createMahder,
   MockEmbeddings,
   OpenAICompatibleEmbeddings,
   OpenAICompatibleLLM,
@@ -45,9 +45,9 @@ const providers: Providers = {
 
 const storage = new SqliteStorage(join(root, "playground", "playground.db"));
 const auth = new AuthStore(join(root, "playground", "accounts.db"));
-let llm = makeLlm();
-let embeddings = makeEmbeddings();
-let memory: Memory = createMemory({ llm, embeddings, storage });
+const llm = makeLlm();
+const embeddings = makeEmbeddings();
+const memory: Memory = createMahder({ llm, embeddings, storage });
 
 const sessions = new Map<string, Array<{ role: "user" | "assistant"; content: string }>>();
 
@@ -59,7 +59,7 @@ function usesLocalEmbeddings(): boolean {
   return isDeepSeek() || providers.embeddingModel === "local-hash";
 }
 
-function playgroundFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+function playgroundFetch(input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
   if (isDeepSeek() && init?.body && typeof init.body === "string") {
     try {
       const payload = JSON.parse(init.body) as Record<string, unknown>;
@@ -171,9 +171,16 @@ async function listMemories(userId: string) {
   return all.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).map(publicRecord);
 }
 
-async function handleChat(userId: string, message: string) {
-  const history = sessions.get(userId) ?? [];
-  const recalled = await memory.search({ userId, query: message, limit: 6 });
+async function handleChat(
+  userId: string,
+  message: string,
+  options: { memoryEnabled: boolean; lane: string },
+) {
+  const sessionKey = `${userId}:${options.lane}`;
+  const history = sessions.get(sessionKey) ?? [];
+  const recalled = options.memoryEnabled
+    ? await memory.search({ userId, query: message, limit: 6 })
+    : [];
   const memoryBlock =
     recalled.length === 0
       ? "No long-term memories yet."
@@ -185,31 +192,42 @@ async function handleChat(userId: string, message: string) {
     .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
     .join("\n");
 
-  const reply = await llm.complete({
-    system: `You are Mahder (ማህደር), a helpful personal assistant with long-term memory.
+  const system = options.memoryEnabled
+    ? `You are Mahder (ማህደር), a helpful personal assistant with long-term memory.
 Use recalled facts only as silent context. Answer the user's question directly and naturally.
 Never mention memories, scores, that something was stored, or that the user asked you to share it.
 Do not add disclaimers like "you asked, so I'm sharing it" or "I won't bring that up unless you ask."
 If a fact is relevant, just state it. Be concise. You are Mahder, not any other assistant brand.
 
 Recalled facts:
-${memoryBlock}`,
+${memoryBlock}`
+    : `You are a helpful assistant with no long-term memory.
+You have never met this user before this conversation.
+Use only the current conversation. Do not invent personal facts.
+If something was not said in this conversation, say you do not know.
+Be concise. You are Mahder, not any other assistant brand.`;
+
+  const reply = await llm.complete({
+    system,
     prompt: transcript,
   });
 
   history.push({ role: "user", content: message }, { role: "assistant", content: reply });
-  sessions.set(userId, history.slice(-40));
+  sessions.set(sessionKey, history.slice(-40));
 
-  const saved = await memory.add({
-    userId,
-    content: `User: ${message}\nAssistant: ${reply}`,
-  });
+  const saved = options.memoryEnabled
+    ? await memory.add({
+        userId,
+        content: `User: ${message}\nAssistant: ${reply}`,
+      })
+    : [];
 
   return {
     reply,
+    memoryEnabled: options.memoryEnabled,
     recalled: recalled.map(publicHit),
     saved: saved.map(publicRecord),
-    memories: await listMemories(userId),
+    memories: options.memoryEnabled ? await listMemories(userId) : [],
   };
 }
 
@@ -299,7 +317,9 @@ const server = createServer(async (req, res) => {
         return;
       }
       const removed = await memory.delete({ userId: me.id });
-      sessions.delete(me.id);
+      for (const key of [...sessions.keys()]) {
+        if (key === me.id || key.startsWith(`${me.id}:`)) sessions.delete(key);
+      }
       json(res, 200, { removed });
       return;
     }
@@ -327,17 +347,28 @@ const server = createServer(async (req, res) => {
         });
         return;
       }
-      const payload = JSON.parse(await readBody(req)) as { message?: string };
+      const payload = JSON.parse(await readBody(req)) as {
+        message?: string;
+        memoryEnabled?: boolean;
+        lane?: string;
+      };
       const message = payload.message?.trim() ?? "";
       if (!message) {
         json(res, 400, { error: "message is required" });
         return;
       }
-      json(res, 200, await handleChat(me.id, message));
+      json(
+        res,
+        200,
+        await handleChat(me.id, message, {
+          memoryEnabled: payload.memoryEnabled !== false,
+          lane: payload.lane?.trim() || "main",
+        }),
+      );
       return;
     }
 
-    let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
+    const filePath = url.pathname === "/" ? "/index.html" : url.pathname;
     const abs = join(publicDir, filePath.replace(/^\/+/, ""));
     if (!abs.startsWith(publicDir)) {
       res.writeHead(403);

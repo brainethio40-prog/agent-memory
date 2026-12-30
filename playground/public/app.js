@@ -1,3 +1,6 @@
+const KEY_MEMORY = "mahder-memory-on";
+const KEY_COMPARE = "mahder-compare";
+
 const stage = document.getElementById("stage");
 const thread = document.getElementById("thread");
 const empty = document.getElementById("empty");
@@ -16,10 +19,20 @@ const authSubmit = document.getElementById("authSubmit");
 const authName = document.getElementById("authName");
 const googleBtn = document.getElementById("googleBtn");
 const orRow = document.getElementById("orRow");
+const memoryToggle = document.getElementById("memoryToggle");
+const memoryLabel = document.getElementById("memoryLabel");
+const compareToggle = document.getElementById("compareToggle");
+const compareEl = document.getElementById("compare");
+const plainThread = document.getElementById("plainThread");
+const mahderThread = document.getElementById("mahderThread");
+const recallEl = document.getElementById("recall");
+const recallMain = document.getElementById("recallMain");
 
 let me = null;
 let mode = "register";
 let inner = null;
+let memoryOn = localStorage.getItem(KEY_MEMORY) !== "0";
+let compareOn = localStorage.getItem(KEY_COMPARE) === "1";
 const chats = [];
 
 function firstName(name) {
@@ -34,6 +47,25 @@ function hourGreeting(name) {
   return `Good evening, ${who}`;
 }
 
+function persist() {
+  localStorage.setItem(KEY_MEMORY, memoryOn ? "1" : "0");
+  localStorage.setItem(KEY_COMPARE, compareOn ? "1" : "0");
+}
+
+function syncToggles() {
+  memoryToggle.classList.toggle("on", memoryOn);
+  memoryToggle.setAttribute("aria-pressed", memoryOn ? "true" : "false");
+  memoryLabel.textContent = memoryOn ? "Memory: ON" : "Memory: OFF";
+  compareToggle.setAttribute("aria-pressed", compareOn ? "true" : "false");
+  stage.classList.toggle("comparing", compareOn);
+  compareEl.hidden = !compareOn;
+  if (compareOn) {
+    empty.hidden = true;
+    thread.hidden = true;
+    stage.classList.add("chatting");
+  }
+}
+
 function showUser(user) {
   me = user;
   gate.hidden = true;
@@ -44,6 +76,7 @@ function showUser(user) {
   document.getElementById("avatar").textContent = (user.name[0] || "M").toUpperCase();
   document.getElementById("accountHint").textContent = user.email;
   renderChats();
+  syncToggles();
   input.focus();
 }
 
@@ -61,7 +94,7 @@ function renderMd(text) {
 function ensureThread() {
   stage.classList.add("chatting");
   empty.hidden = true;
-  thread.hidden = false;
+  if (!compareOn) thread.hidden = false;
   if (!inner) {
     inner = document.createElement("div");
     inner.className = "thread-inner";
@@ -70,25 +103,63 @@ function ensureThread() {
   return inner;
 }
 
-function addMessage(role, text, extra = "") {
-  const wrap = ensureThread();
+function addMessage(role, text, extra = "", target) {
+  const wrap = target || ensureThread();
   const el = document.createElement("div");
   el.className = `msg ${role} ${extra}`.trim();
   if (role === "assistant" && extra !== "error") el.append(renderMd(text));
   else el.textContent = text;
   wrap.append(el);
-  thread.scrollTop = thread.scrollHeight;
+  wrap.scrollTop = wrap.scrollHeight;
+  if (!target) thread.scrollTop = thread.scrollHeight;
   return el;
 }
 
-function setTyping(on) {
-  inner?.querySelector(".typing")?.remove();
-  if (!on) return;
+function setTyping(on, target) {
+  const host = target || inner;
+  host?.querySelector(".typing")?.remove();
+  if (!on || !host) return;
   const el = document.createElement("div");
   el.className = "typing";
   el.innerHTML = "<i></i><i></i><i></i>";
-  ensureThread().append(el);
-  thread.scrollTop = thread.scrollHeight;
+  host.append(el);
+  host.scrollTop = host.scrollHeight;
+}
+
+function fillRecall(el, hits) {
+  if (!hits?.length) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  el.innerHTML =
+    "<h3>Retrieved for last answer</h3><ol>" +
+    hits
+      .map((hit) => {
+        const score = hit.score?.total ?? hit.score ?? 0;
+        const text = hit.memory?.content ?? hit.content ?? "";
+        return `<li>${escapeHtml(text)} <em>(${Number(score).toFixed(2)})</em></li>`;
+      })
+      .join("") +
+    "</ol>";
+}
+
+function renderRecall(hits) {
+  if (compareOn) {
+    fillRecall(recallEl, hits);
+    fillRecall(recallMain, []);
+  } else {
+    fillRecall(recallMain, memoryOn ? hits : []);
+    fillRecall(recallEl, []);
+  }
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function renderChats() {
@@ -111,12 +182,16 @@ function resizeInput() {
 
 function resetChat() {
   stage.classList.remove("chatting");
-  empty.hidden = false;
+  empty.hidden = compareOn;
   thread.hidden = true;
   thread.innerHTML = "";
   inner = null;
+  plainThread.innerHTML = "";
+  mahderThread.innerHTML = "";
+  renderRecall([]);
   input.value = "";
   resizeInput();
+  syncToggles();
   input.focus();
 }
 
@@ -124,6 +199,48 @@ function fail(msg) {
   authError.hidden = false;
   authError.textContent = msg;
 }
+
+async function chatOnce(message, memoryEnabled, lane, target) {
+  setTyping(true, target);
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message, memoryEnabled, lane }),
+    });
+    const data = await res.json();
+    setTyping(false, target);
+    if (!res.ok) throw new Error(data.error || "Chat failed");
+    addMessage("assistant", data.reply, "", target);
+    return data;
+  } catch (err) {
+    setTyping(false, target);
+    addMessage("assistant", err.message || String(err), "error", target);
+    return null;
+  }
+}
+
+memoryToggle.addEventListener("click", () => {
+  memoryOn = !memoryOn;
+  persist();
+  syncToggles();
+});
+
+compareToggle.addEventListener("click", () => {
+  compareOn = !compareOn;
+  persist();
+  syncToggles();
+  if (compareOn) {
+    empty.hidden = true;
+    thread.hidden = true;
+  } else if (!inner) {
+    empty.hidden = false;
+    stage.classList.remove("chatting");
+  } else {
+    thread.hidden = false;
+  }
+});
 
 authToggle.addEventListener("click", () => {
   mode = mode === "register" ? "login" : "register";
@@ -161,25 +278,25 @@ form.addEventListener("submit", async (e) => {
   if (!message) return;
   input.value = "";
   resizeInput();
-  addMessage("user", message);
   if (!chats[0]) chats.unshift({ title: message.slice(0, 42), active: true });
   renderChats();
   send.disabled = true;
-  setTyping(true);
   try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      credentials: "include",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message }),
-    });
-    const data = await res.json();
-    setTyping(false);
-    if (!res.ok) throw new Error(data.error || "Chat failed");
-    addMessage("assistant", data.reply);
-  } catch (err) {
-    setTyping(false);
-    addMessage("assistant", err.message || String(err), "error");
+    if (compareOn) {
+      stage.classList.add("chatting");
+      empty.hidden = true;
+      addMessage("user", message, "", plainThread);
+      addMessage("user", message, "", mahderThread);
+      const [, withMem] = await Promise.all([
+        chatOnce(message, false, "plain", plainThread),
+        chatOnce(message, true, "mahder", mahderThread),
+      ]);
+      renderRecall(withMem?.recalled || []);
+    } else {
+      addMessage("user", message);
+      const data = await chatOnce(message, memoryOn, "main", inner);
+      renderRecall(memoryOn ? data?.recalled || [] : []);
+    }
   } finally {
     send.disabled = !input.value.trim();
     input.focus();
@@ -212,7 +329,9 @@ async function boot() {
   }
   const meRes = await fetch("/api/me", { credentials: "include" });
   if (meRes.ok) showUser(await meRes.json());
+  else syncToggles();
 }
 
 boot();
 resizeInput();
+syncToggles();

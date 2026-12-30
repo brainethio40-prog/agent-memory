@@ -11,7 +11,7 @@
       rel="stylesheet"
     />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c96442'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/styles.css?v=14" />
+    <link rel="stylesheet" href="/styles.css?v=15" />
   </head>
   <body>
     <div id="gate" class="gate">
@@ -82,6 +82,18 @@
         </div>
 
         <div id="thread" class="thread" hidden></div>
+        <div id="recallMain" class="recall recall-main" hidden></div>
+        <div id="compare" class="compare" hidden>
+          <section class="lane">
+            <header><span class="dot off"></span> Without memory</header>
+            <div class="lane-thread" id="plainThread"></div>
+          </section>
+          <section class="lane">
+            <header><span class="dot on"></span> With Mahder memory</header>
+            <div class="lane-thread" id="mahderThread"></div>
+            <div id="recall" class="recall" hidden></div>
+          </section>
+        </div>
 
         <form id="form" class="composer" autocomplete="off">
           <textarea id="input" rows="1" placeholder="How can I help you today?"></textarea>
@@ -90,7 +102,13 @@
               <button type="button" class="round" aria-label="Add">
                 <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
               </button>
-              <span class="mode on">Chat</span>
+              <button type="button" class="memory-toggle on" id="memoryToggle" aria-pressed="true">
+                <span class="dot"></span>
+                <span id="memoryLabel">Memory: ON</span>
+              </button>
+              <button type="button" class="compare-toggle" id="compareToggle" aria-pressed="false">
+                Compare
+              </button>
             </div>
             <div class="bar-right">
               <span class="model"><span id="modelLabel">Mahder</span></span>
@@ -114,7 +132,7 @@
       </form>
     </dialog>
 
-    <script src="/app.js?v=14"></script>
+    <script src="/app.js?v=15"></script>
     <script src="/snow.js?v=11"></script>
   </body>
 </html>
