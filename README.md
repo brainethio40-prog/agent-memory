@@ -1,6 +1,7 @@
 # agent-mahder
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa)](https://github.com/sponsors/brainethio40-prog)
 
 **Mahder** (ማህደር) is an Amharic word for archive or memory vault. This library gives AI agents long-term memory: save what the agent learns, recall only what is relevant, keep a history of changes, and forget for real when asked.
 
@@ -144,6 +145,12 @@ pnpm verify
 ## Amharic and multilingual support
 
 Mahder (ማህደር) is Amharic. Facts can be stored in Amharic, English, or mixed text.
+
+## Sponsors
+
+If Mahder is useful, you can sponsor the project: [github.com/sponsors/brainethio40-prog](https://github.com/sponsors/brainethio40-prog)
+
+<iframe src="https://github.com/sponsors/brainethio40-prog/button" title="Sponsor brainethio40-prog" height="32" width="114" style="border: 0; border-radius: 6px;"></iframe>
 
 ## License
 
