@@ -1,21 +1,34 @@
 {
-  "name": "agent-memory",
+  "name": "agent-mahder",
   "version": "0.1.0",
-  "description": "Long-term memory for AI agents. Save what matters, recall what is relevant, and forget what is not.",
+  "description": "Mahder (ማህደር): long-term memory vault for AI agents. Save what matters, recall what is relevant, and forget what is not.",
   "keywords": [
     "ai",
     "agent",
     "memory",
+    "mahder",
+    "archive",
     "llm",
-    "embeddings"
+    "embeddings",
+    "amharic"
   ],
   "license": "MIT",
+  "author": "Aymen Ahmedin",
+  "homepage": "https://github.com/brainethio40-prog/agent-memory#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brainethio40-prog/agent-memory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/brainethio40-prog/agent-memory/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "packageManager": "pnpm@9.15.4",
   "main": "./dist/index.js",
+  "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
@@ -36,6 +49,8 @@
     "test:watch": "vitest",
     "test:integration": "vitest run tests/integration",
     "benchmark": "tsx scripts/benchmark.ts",
+    "verify": "node --experimental-transform-types --import ./playground/ts-resolve.mjs scripts/verify.ts",
+    "prepublishOnly": "pnpm lint && pnpm test && pnpm build",
     "playground": "node --experimental-transform-types --import ./playground/ts-resolve.mjs playground/server.ts",
     "start": "node --experimental-transform-types --import ./playground/ts-resolve.mjs playground/server.ts"
   },

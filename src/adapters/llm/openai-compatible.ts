@@ -41,17 +41,22 @@ export class OpenAICompatibleLLM implements LLMAdapter {
       { role: "user", content: input.prompt },
     ];
 
+    const payload: Record<string, unknown> = {
+      model: this.model,
+      temperature: 0,
+      messages,
+    };
+    if (/deepseek\.com/i.test(this.baseUrl)) {
+      payload.thinking = { type: "disabled" };
+    }
+
     const response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
       },
-      body: JSON.stringify({
-        model: this.model,
-        temperature: 0,
-        messages,
-      }),
+      body: JSON.stringify(payload),
     });
 
     if (!response.ok) {

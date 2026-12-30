@@ -1,6 +1,6 @@
-import { createMemory } from "../src/index.js";
+import { createMahder } from "../src/index.js";
 
-const memory = createMemory();
+const memory = createMahder();
 
 await memory.add({ userId: "u1", content: "User: I just moved to Berlin." });
 const hits = await memory.search({ userId: "u1", query: "Where does the user live?" });

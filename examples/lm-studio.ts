@@ -1,5 +1,5 @@
 import {
-  createMemory,
+  createMahder,
   InMemoryStorage,
   OpenAICompatibleEmbeddings,
   OpenAICompatibleLLM,
@@ -7,7 +7,7 @@ import {
 
 const baseUrl = process.env.LM_STUDIO_BASE_URL ?? "http://localhost:1234/v1";
 
-const memory = createMemory({
+const memory = createMahder({
   llm: new OpenAICompatibleLLM({ apiKey: "lm-studio", baseUrl, model: "local-model" }),
   embeddings: new OpenAICompatibleEmbeddings({
     apiKey: "lm-studio",

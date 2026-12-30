@@ -680,6 +680,111 @@ textarea::placeholder {
   display: none !important;
 }
 
+.memory-toggle,
+.compare-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: var(--hover);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.memory-toggle .dot,
+.lane header .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6b6a66;
+  box-shadow: 0 0 0 3px rgba(107, 106, 102, 0.18);
+}
+
+.memory-toggle.on .dot,
+.lane header .dot.on {
+  background: #3dcc7a;
+  box-shadow: 0 0 0 3px rgba(61, 204, 122, 0.2);
+}
+
+.compare-toggle[aria-pressed="true"] {
+  background: rgba(201, 100, 66, 0.18);
+  border-color: rgba(201, 100, 66, 0.4);
+}
+
+.compare {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 0;
+  padding: 56px 16px 8px;
+  width: min(1100px, calc(100% - 24px));
+  margin: 0 auto;
+}
+
+.stage.comparing .empty,
+.stage.comparing #thread {
+  display: none !important;
+}
+
+.lane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.lane header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.lane-thread {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px;
+}
+
+.recall {
+  border-top: 1px solid var(--line);
+  padding: 10px 12px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.recall-main {
+  width: min(720px, calc(100% - 48px));
+  margin: 0 auto 8px;
+}
+
+.recall h3 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--spark);
+}
+
+.recall li {
+  margin: 0 0 6px;
+  line-height: 1.35;
+}
+
 @media (max-width: 860px) {
   .shell {
     grid-template-columns: 1fr;
@@ -687,5 +792,19 @@ textarea::placeholder {
 
   .sidebar {
     display: none;
+  }
+
+  .compare {
+    grid-template-columns: 1fr;
+    padding-top: 48px;
+  }
+
+  .composer-bar {
+    flex-wrap: wrap;
+  }
+
+  .memory-toggle,
+  .compare-toggle {
+    font-size: 12px;
   }
 }

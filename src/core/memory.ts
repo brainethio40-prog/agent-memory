@@ -21,6 +21,7 @@ import type {
   StorageAdapter,
 } from "./types.js";
 import { SqliteStorage } from "../adapters/storage/sqlite.js";
+import { MockEmbeddings } from "../adapters/embeddings/mock.js";
 import { OpenAICompatibleEmbeddings } from "../adapters/embeddings/openai-compatible.js";
 import { OpenAICompatibleLLM } from "../adapters/llm/openai-compatible.js";
 
@@ -53,7 +54,12 @@ export class Memory {
     this.embeddings = config.embeddings ?? createDefaultEmbeddings();
     this.storage =
       config.storage ??
-      new SqliteStorage(config.dbPath ?? process.env.AGENT_MEMORY_DB_PATH ?? DEFAULT_DB_PATH);
+      new SqliteStorage(
+        config.dbPath ??
+          process.env.AGENT_MAHDER_DB_PATH ??
+          process.env.AGENT_MEMORY_DB_PATH ??
+          DEFAULT_DB_PATH,
+      );
     this.rankWeights = mergeRankWeights(config.rankWeights);
     this.extractFactsEnabled = config.extractFacts ?? true;
     this.autoDecay = config.autoDecay ?? true;
@@ -209,6 +215,9 @@ export function createMemory(config?: MemoryConfig): Memory {
   return new Memory(config);
 }
 
+/** Alias for createMemory. Mahder (ማህደር) means archive or memory vault. */
+export const createMahder = createMemory;
+
 function createDefaultLLM(): LLMAdapter {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey && !isLocalBaseUrl(process.env.OPENAI_BASE_URL)) {
@@ -225,6 +234,11 @@ function createDefaultLLM(): LLMAdapter {
 }
 
 function createDefaultEmbeddings(): EmbeddingAdapter {
+  const embeddingModel = process.env.OPENAI_EMBEDDING_MODEL ?? "";
+  if (embeddingModel === "local-hash") {
+    return new MockEmbeddings(256);
+  }
+
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey && !isLocalBaseUrl(process.env.OPENAI_BASE_URL)) {
     throw new Error(
