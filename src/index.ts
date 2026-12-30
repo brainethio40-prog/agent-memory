@@ -1,5 +1,5 @@
 export { createMahder, createMemory, Memory } from "./core/memory.js";
-export { isWipeAll, looksLikeForget } from "./core/forget.js";
+export { isWipeAll, looksLikeForget, looksLikeMemoryMeta } from "./core/forget.js";
 export { durationHint, factExpiry, factKind, isExpired } from "./core/time.js";
 export type {
   AddInput,

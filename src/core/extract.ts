@@ -10,7 +10,7 @@ kind is "durable" for lasting identity, preferences, and history.
 kind is "temporary" for travel, current location, short plans, or moods.
 For temporary facts set durationHint (e.g. "2-3 weeks") and expiresAt as ISO 8601 when the user named an end time; otherwise expiresAt is null.
 Keep facts about people, preferences, places, goals, constraints, and corrections.
-Skip greetings, filler, and one-off chit-chat.
+Skip greetings, filler, one-off chit-chat, and talk about deleting/forgetting memories or how the assistant works.
 If nothing should be remembered, return [].`;
 
 /** Pull key facts out of raw conversation text with the LLM. */

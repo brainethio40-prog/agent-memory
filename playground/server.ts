@@ -9,6 +9,7 @@ import {
   createMahder,
   durationHint,
   looksLikeForget,
+  looksLikeMemoryMeta,
   MockEmbeddings,
   OpenAICompatibleEmbeddings,
   OpenAICompatibleLLM,
@@ -227,13 +228,18 @@ async function handleChat(
     });
   }
 
-  const recalled = options.memoryEnabled
-    ? await memory.search({ userId, query: message, limit: 6 })
-    : [];
+  const greeting = /^(hi|hello|hey|yo|sup|good (morning|afternoon|evening))\b[.!?]*$/i.test(
+    message.trim(),
+  );
+  const rawRecalled =
+    options.memoryEnabled && !greeting
+      ? await memory.search({ userId, query: message, limit: 6 })
+      : [];
+  const recalled = rawRecalled.filter((hit) => !looksLikeMemoryMeta(hit.memory.content));
   const meta = sessionMeta.get(sessionKey) ?? { askedExpiry: [] };
   const memoryBlock =
     recalled.length === 0
-      ? "No long-term memories yet."
+      ? "No relevant long-term memories for this turn. Answer with your own knowledge."
       : recalled
           .map((hit, i) => {
             const saved = hit.source.savedAt;
@@ -257,25 +263,34 @@ async function handleChat(
       !asked.has(hit.memory.id),
   );
   const mayAsk = early && pendingExpiry.length > 0;
+  const now = new Date();
+  const clock = now.toLocaleString("en-US", {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
 
   const system = options.memoryEnabled
-    ? `You are Mahder (ማህደር), a helpful personal assistant with long-term memory.
-Use recalled facts as context. Answer the user's question directly and naturally.
-When you use a stored fact, you may briefly cite when it was saved (date only).
-Never invent that you stored something you did not. Never mention scores.
-If a recalled fact is marked EXPIRED, speak with uncertainty. Example: "You went to Bahir Dar and said you would return in two to three weeks. I am not sure whether you have returned."
-Do not assert a temporary state after its expected end.
-Asking must be restrained. If the user stayed silent about a follow-up, do not ask again.
-${mayAsk ? `You may ask once when the temporary state ends, about: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions in this turn."}
-If the user is asking what you remember (push), summarize relevant stored facts. If they ask a specific question (pull), answer from matching facts only.
+    ? `You are Mahder (ማህደር), a capable assistant. Stored memories are extra context, not a cage.
+Current date and time: ${clock}
+- For personal details (name, city, preferences), use recalled facts if they exist. If they do not, say you do not have that stored — then still help with anything else.
+- For general questions (today's date, language, ideas, how-to), answer with your own knowledge. Empty memory does not mean you cannot answer.
+- Never refuse a normal question because the user asked you to forget personal facts.
+- Do not dump a list of memories on a greeting. Greet briefly.
+- If a recalled fact is marked EXPIRED, be uncertain about that fact only.
+- Do not invent personal facts the user did not tell you. Never mention scores.
+${mayAsk ? `You may ask once when this temporary state ends: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions."}
 Be concise. You are Mahder, not any other assistant brand.
 
 Recalled facts:
 ${memoryBlock}`
-    : `You are a helpful assistant with no long-term memory.
-You have never met this user before this conversation.
-Use only the current conversation. Do not invent personal facts.
-If something was not said in this conversation, say you do not know.
+    : `You are a helpful assistant with no long-term memory of past chats.
+Current date and time: ${clock}
+Answer general questions with your own knowledge. Do not invent personal facts about this user.
 Be concise. You are Mahder, not any other assistant brand.`;
 
   const reply = await llm.complete({
@@ -290,7 +305,12 @@ Be concise. You are Mahder, not any other assistant brand.`;
     sessionMeta.set(sessionKey, meta);
   }
 
-  const saved = options.memoryEnabled
+  const persist =
+    options.memoryEnabled &&
+    !looksLikeForget(message) &&
+    !looksLikeMemoryMeta(message) &&
+    !looksLikeMemoryMeta(reply);
+  const saved = persist
     ? await memory.add({
         userId,
         content: `User: ${message}\nAssistant: ${reply}`,

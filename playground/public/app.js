@@ -227,8 +227,10 @@ async function chatOnce(message, memoryEnabled, lane, target) {
     const data = await res.json();
     setTyping(false, target);
     if (!res.ok) throw new Error(data.error || "Chat failed");
-    const sources = (data.recalled || []).map((hit) => hit.source || hit.memory).filter(Boolean);
-    addMessage("assistant", data.reply, "", target, data.memoryEnabled ? sources : []);
+    const sources = (data.recalled || [])
+      .map((hit) => hit.source || hit.memory)
+      .filter((row) => row && (row.content || row.id));
+    addMessage("assistant", data.reply, "", target, data.memoryEnabled && sources.length ? sources : []);
     if (data.deletion) playForgetStream(data.deletion);
     return data;
   } catch (err) {

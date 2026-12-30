@@ -10,8 +10,15 @@ or
 If they say forget everything about them, use query "*".
 If they are not asking to forget, forget is false.`;
 
+/** Talk about deleting/remembering, not a durable user fact. */
+export function looksLikeMemoryMeta(text: string): boolean {
+  return /\b(from (your |my )?memory|stored memor|forget what|erase (the |all )?information|removed \d+|consider it unsaid|cannot delete|delete option|own ability|own harness|harness memory)\b/i.test(
+    text,
+  );
+}
+
 export function looksLikeForget(utterance: string): boolean {
-  return /\b(forget|unlearn|erase|wipe|clear|delete (that|this|what|the|my|it)|don't remember|do not remember|never happened|from your memory)\b/i.test(
+  return /\b(forget|unlearn|erase|wipe|clear|remove (the |all )?(information|memories|facts)|delete (that|this|what|the|my|it)|don't remember|do not remember|never happened|from your memory)\b/i.test(
     utterance,
   );
 }
