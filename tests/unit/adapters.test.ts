@@ -1,7 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
+import { MockEmbeddings } from "../../src/adapters/embeddings/mock.js";
 import { OpenAICompatibleEmbeddings } from "../../src/adapters/embeddings/openai-compatible.js";
+import { cosineSimilarity } from "../../src/core/similarity.js";
 import { AnthropicLLM } from "../../src/adapters/llm/anthropic.js";
 import { OpenAICompatibleLLM } from "../../src/adapters/llm/openai-compatible.js";
+
+describe("MockEmbeddings", () => {
+  it("keeps Amharic tokens so similar phrases rank together", async () => {
+    const embeddings = new MockEmbeddings(256);
+    const [fact, query, other] = await embeddings.embed([
+      "አበበ በባህር ዳር ይኖራል",
+      "ባህር ዳር",
+      "hello world",
+    ]);
+    expect(fact && query && other).toBeTruthy();
+    expect(cosineSimilarity(fact!, query!)).toBeGreaterThan(cosineSimilarity(fact!, other!));
+  });
+});
 
 describe("OpenAI-compatible adapters", () => {
   it("calls chat completions and embeddings", async () => {

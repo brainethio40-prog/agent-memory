@@ -17,7 +17,7 @@ export class MockEmbeddings implements EmbeddingAdapter {
 
   private embedOne(text: string): number[] {
     const vector = new Array<number>(this.size).fill(0);
-    const tokens = text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const tokens = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
     for (const token of tokens) {
       let hash = 0;
