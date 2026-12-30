@@ -50,7 +50,7 @@ export class OpenAICompatibleLLM implements LLMAdapter {
       payload.thinking = { type: "disabled" };
     }
 
-    const response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
+    const response = await this.postWithRetry(`${this.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -70,5 +70,28 @@ export class OpenAICompatibleLLM implements LLMAdapter {
       throw new Error("LLM response did not include message content");
     }
     return content;
+  }
+
+  private async postWithRetry(url: string, init: RequestInit): Promise<Response> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.fetchFn(url, init);
+      } catch (err) {
+        lastError = err;
+        const timedOut = /ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|fetch failed/i.test(String(err));
+        if (!timedOut || attempt === 2) {
+          throw new Error(
+            timedOut
+              ? "The chat model timed out. Try sending the message again."
+              : err instanceof Error
+                ? err.message
+                : String(err),
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 }

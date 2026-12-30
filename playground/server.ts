@@ -1,4 +1,7 @@
+import { setDefaultResultOrder } from "node:dns";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+
+setDefaultResultOrder("ipv4first");
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
