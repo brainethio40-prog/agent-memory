@@ -4,6 +4,7 @@ node_modules/
 # Build
 dist/
 *.tsbuildinfo
+*.tgz
 
 # Environment and secrets
 .env
