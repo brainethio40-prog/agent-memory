@@ -35,28 +35,85 @@ describe("Memory", () => {
     await memory.close();
   });
 
-  it("updates a contradicted fact instead of keeping both cities", async () => {
+  it("updates a contradicted fact and keeps history", async () => {
     const memory = setup();
 
     await memory.add({ userId: "u1", content: "User: I lives in Paris." });
     await memory.add({ userId: "u1", content: "User: I just moved to Berlin." });
 
     const hits = await memory.search({ userId: "u1", query: "lives in city", limit: 5 });
-    const cities = hits.map((hit) => hit.memory.content).filter((text) => text.includes("lives in"));
+    const merged = hits.map((hit) => hit.memory.content).find((text) => /Paris|Berlin/.test(text));
 
-    expect(cities).toEqual(["User lives in Berlin"]);
+    expect(merged).toMatch(/Paris/);
+    expect(merged).toMatch(/Berlin/);
+    expect(hits[0]?.memory.metadata.history).toEqual(
+      expect.arrayContaining([expect.objectContaining({ content: "User lives in Paris" })]),
+    );
+    expect(hits[0]?.source.id).toBe(hits[0]?.memory.id);
     await memory.close();
   });
 
-  it("deletes memories by id and by user", async () => {
+  it("deletes memories by id and by user with a structured result", async () => {
     const memory = setup();
     const [stored] = await memory.add({ userId: "u1", content: "User: I like tea." });
     await memory.add({ userId: "u2", content: "User: I am a nurse." });
 
     expect(stored).toBeDefined();
-    expect(await memory.delete({ id: stored!.id })).toBe(1);
+    const one = await memory.delete({ id: stored!.id });
+    expect(one.removed).toBe(1);
+    expect(one.ids).toEqual([stored!.id]);
+    expect(one.stores.find((store) => store.name === "embeddings")?.entries).toBe(1);
     expect(await memory.search({ userId: "u1", query: "tea" })).toHaveLength(0);
-    expect(await memory.delete({ userId: "u2" })).toBe(1);
+    expect((await memory.delete({ userId: "u2" })).removed).toBe(1);
+    await memory.close();
+  });
+
+  it("wipes all memories when the user asks to erase what they gave", async () => {
+    const memory = setup();
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    await memory.add({ userId: "u1", content: "User: I am a nurse." });
+    const result = await memory.forget({
+      userId: "u1",
+      utterance: "erase the information i gave you from your memory",
+    });
+    expect(result.removed).toBeGreaterThanOrEqual(2);
+    expect(result.query).toBe("*");
+    expect(await memory.search({ userId: "u1", query: "tea" })).toHaveLength(0);
+    await memory.close();
+  });
+
+  it("forgets matching memories from a user utterance", async () => {
+    const memory = setup();
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    const result = await memory.forget({ userId: "u1", utterance: "forget what I told you about tea" });
+    expect(result.removed).toBeGreaterThan(0);
+    expect(result.contents.join(" ")).toMatch(/tea/i);
+    expect(await memory.search({ userId: "u1", query: "tea" })).toHaveLength(0);
+    await memory.close();
+  });
+
+  it("stores a lesson and recalls it later", async () => {
+    const memory = setup();
+    const lesson = await memory.noteLesson({
+      userId: "u1",
+      step: "fourth request",
+      cause: "rewritten a working file",
+      fix: "diff the last good version first",
+    });
+    expect(lesson.metadata.kind).toBe("lesson");
+    const hits = await memory.search({ userId: "u1", query: "rewritten a working file" });
+    expect(hits[0]?.memory.content).toMatch(/should not have/);
+    await memory.close();
+  });
+
+  it("marks temporary facts as expired after the given time", async () => {
+    const memory = setup();
+    await memory.add({
+      userId: "u1",
+      content: "User: I moved to Bahirdar for now, 2 weeks, expires:2000-01-01T00:00:00.000Z",
+    });
+    const hits = await memory.search({ userId: "u1", query: "where is the user" });
+    expect(hits.some((hit) => hit.expired)).toBe(true);
     await memory.close();
   });
 

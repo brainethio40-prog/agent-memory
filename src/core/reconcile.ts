@@ -6,12 +6,15 @@ export type ReconcileDecision =
   | { action: "update"; id: string; content: string; importance: number };
 
 const RECONCILE_SYSTEM = `You maintain a user's long-term memory.
-A new fact may replace an older fact when they cannot both be true.
-Examples: a new city replaces an old city; a changed job replaces the previous job.
+A new fact may update an older fact when they are about the same topic.
+Never drop earlier states. Merge history into one sentence.
+Example: old "User lives in Addis Ababa" + new "moved to Bahir Dar"
+becomes "User was in Addis Ababa; later moved to Bahir Dar".
+Only the user can introduce a change. Do not invent moves they did not state.
 Return JSON only:
 {"action":"insert"}
 or
-{"action":"update","id":"<existing id>","content":"<merged fact>","importance":0.8}`;
+{"action":"update","id":"<existing id>","content":"<merged fact with history>","importance":0.8}`;
 
 /**
  * Ask the LLM whether a new fact should update an existing memory.

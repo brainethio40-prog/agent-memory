@@ -13,17 +13,42 @@ export function createScriptedLLM(): MockLLM {
       return JSON.stringify(reconcileFromPrompt(prompt));
     }
 
+    if (sys.includes("harness memory deleted")) {
+      return JSON.stringify(forgetFromPrompt(prompt));
+    }
+
     throw new Error(`Unexpected prompt: ${prompt}`);
   });
 }
 
-function extractFromPrompt(prompt: string): Array<{ content: string; importance: number }> {
+function extractFromPrompt(prompt: string): Array<{
+  content: string;
+  importance: number;
+  kind?: string;
+  expiresAt?: string | null;
+  durationHint?: string | null;
+}> {
   const text = prompt.toLowerCase();
-  const facts: Array<{ content: string; importance: number }> = [];
+  const facts: Array<{
+    content: string;
+    importance: number;
+    kind?: string;
+    expiresAt?: string | null;
+    durationHint?: string | null;
+  }> = [];
 
-  const city = text.match(/moved to ([a-z]+)/) ?? text.match(/lives in ([a-z]+)/);
-  if (city?.[1]) {
-    facts.push({ content: `User lives in ${capitalize(city[1])}`, importance: 0.9 });
+  const weeks = text.match(/(\d+)\s*(?:to|-)\s*(\d+)\s*weeks/) ?? text.match(/(\d+)\s*weeks/);
+  const city = text.match(/moved to ([a-z]+(?:\s+[a-z]+)?)/) ?? text.match(/lives in ([a-z]+(?:\s+[a-z]+)?)/);
+  if (city?.[1] && (text.includes("for now") || text.includes("weeks") || text.includes("travel"))) {
+    facts.push({
+      content: `User is in ${capitalize(city[1])} temporarily`,
+      importance: 0.8,
+      kind: "temporary",
+      durationHint: weeks ? `${weeks[1]}${weeks[2] ? "-" + weeks[2] : ""} weeks` : "unknown",
+      expiresAt: text.includes("expires:") ? prompt.match(/expires:([^\s]+)/i)?.[1] ?? null : null,
+    });
+  } else if (city?.[1]) {
+    facts.push({ content: `User lives in ${capitalize(city[1])}`, importance: 0.9, kind: "durable" });
   }
 
   if (text.includes("likes tea") || text.includes("like tea") || text.includes("love tea")) {
@@ -68,13 +93,27 @@ function reconcileFromPrompt(prompt: string): { action: "insert" } | {
       return {
         action: "update",
         id: previous[1],
-        content: newFact,
+        content: `User was in ${previous[2]}; later moved to ${lives[1]}`,
         importance: 0.9,
       };
     }
   }
 
   return { action: "insert" };
+}
+
+function forgetFromPrompt(prompt: string): { forget: boolean; query?: string } {
+  const lower = prompt.toLowerCase();
+  if (lower.includes("forget") && lower.includes("tea")) {
+    return { forget: true, query: "tea" };
+  }
+  if (lower.includes("forget everything") || lower.includes("forget all")) {
+    return { forget: true, query: "*" };
+  }
+  if (/\bforget\b/.test(lower)) {
+    return { forget: true, query: prompt.replace(/forget[^\w]*/i, "").trim() || prompt };
+  }
+  return { forget: false };
 }
 
 function capitalize(value: string): string {

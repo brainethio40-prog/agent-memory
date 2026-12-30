@@ -103,12 +103,25 @@ function ensureThread() {
   return inner;
 }
 
-function addMessage(role, text, extra = "", target) {
+function addMessage(role, text, extra = "", target, sources) {
   const wrap = target || ensureThread();
   const el = document.createElement("div");
   el.className = `msg ${role} ${extra}`.trim();
   if (role === "assistant" && extra !== "error") el.append(renderMd(text));
   else el.textContent = text;
+  if (role === "assistant" && sources?.length) {
+    const cite = document.createElement("p");
+    cite.className = "sources";
+    cite.textContent =
+      "Source: " +
+      sources
+        .map((s) => {
+          const when = (s.savedAt || "").slice(0, 10);
+          return `${s.content} (${when}${s.kind ? ", " + s.kind : ""})`;
+        })
+        .join(" · ");
+    el.append(cite);
+  }
   wrap.append(el);
   wrap.scrollTop = wrap.scrollHeight;
   if (!target) thread.scrollTop = thread.scrollHeight;
@@ -139,7 +152,9 @@ function fillRecall(el, hits) {
       .map((hit) => {
         const score = hit.score?.total ?? hit.score ?? 0;
         const text = hit.memory?.content ?? hit.content ?? "";
-        return `<li>${escapeHtml(text)} <em>(${Number(score).toFixed(2)})</em></li>`;
+        const when = (hit.source?.savedAt || hit.memory?.createdAt || "").toString().slice(0, 10);
+        const expired = hit.expired ? " · expired" : "";
+        return `<li>${escapeHtml(text)} <em>(${when}${expired} · ${Number(score).toFixed(2)})</em></li>`;
       })
       .join("") +
     "</ol>";
@@ -212,7 +227,9 @@ async function chatOnce(message, memoryEnabled, lane, target) {
     const data = await res.json();
     setTyping(false, target);
     if (!res.ok) throw new Error(data.error || "Chat failed");
-    addMessage("assistant", data.reply, "", target);
+    const sources = (data.recalled || []).map((hit) => hit.source || hit.memory).filter(Boolean);
+    addMessage("assistant", data.reply, "", target, data.memoryEnabled ? sources : []);
+    if (data.deletion) playForgetStream(data.deletion);
     return data;
   } catch (err) {
     setTyping(false, target);
@@ -301,6 +318,84 @@ form.addEventListener("submit", async (e) => {
     send.disabled = !input.value.trim();
     input.focus();
   }
+});
+
+function playForgetStream(deletion) {
+  const host = document.getElementById("forgetStream");
+  if (!host || !deletion) return;
+  const stores = deletion.stores || [];
+  const lines = [
+    `locating ${deletion.query ? "“" + deletion.query + "”" : "selected memories"}`,
+    ...stores.map(
+      (s) =>
+        `${s.cleared ? "cleared" : "failed"} ${s.name}: ${s.entries} ${s.entries === 1 ? "entry" : "entries"}${s.note ? " — " + s.note : ""}`,
+    ),
+    deletion.removed
+      ? `confirmed: removed ${deletion.removed}`
+      : "confirmed: nothing matched",
+  ];
+  host.hidden = false;
+  host.innerHTML = "";
+  lines.forEach((line, i) => {
+    const p = document.createElement("p");
+    p.textContent = line;
+    p.style.animationDelay = `${i * 140}ms`;
+    host.append(p);
+  });
+  clearTimeout(playForgetStream._t);
+  playForgetStream._t = setTimeout(() => {
+    host.hidden = true;
+    host.innerHTML = "";
+  }, 4200);
+}
+
+async function loadLibrary() {
+  const res = await fetch("/api/memories", { credentials: "include" });
+  const data = await res.json();
+  const list = document.getElementById("libraryList");
+  list.innerHTML = "";
+  for (const row of data.memories || []) {
+    const li = document.createElement("li");
+    const when = String(row.createdAt || "").slice(0, 10);
+    li.innerHTML = `<span>${escapeHtml(row.content)} <em>${when}</em></span>`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "Delete";
+    del.addEventListener("click", async () => {
+      const gone = await fetch("/api/memories?id=" + encodeURIComponent(row.id), {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const body = await gone.json();
+      playForgetStream(body.deletion);
+      await loadLibrary();
+    });
+    li.append(del);
+    list.append(li);
+  }
+  if (!data.memories?.length) {
+    list.innerHTML = "<li class='empty-lib'>No stored facts yet.</li>";
+  }
+}
+
+document.querySelectorAll(".chip[data-fill]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    input.value = btn.getAttribute("data-fill");
+    resizeInput();
+    input.focus();
+  });
+});
+
+document.getElementById("libraryBtn").addEventListener("click", async () => {
+  await loadLibrary();
+  document.getElementById("libraryDlg").showModal();
+});
+
+document.getElementById("clearAllMem").addEventListener("click", async () => {
+  const gone = await fetch("/api/memories", { method: "DELETE", credentials: "include" });
+  const body = await gone.json();
+  playForgetStream(body.deletion);
+  await loadLibrary();
 });
 
 document.getElementById("newChat").addEventListener("click", resetChat);

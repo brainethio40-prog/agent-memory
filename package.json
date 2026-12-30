@@ -1,6 +1,6 @@
 {
   "name": "agent-mahder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Mahder (ማህደር): long-term memory vault for AI agents. Save what matters, recall what is relevant, and forget what is not.",
   "keywords": [
     "ai",
@@ -21,6 +21,9 @@
   },
   "bugs": {
     "url": "https://github.com/brainethio40-prog/agent-memory/issues"
+  },
+  "bin": {
+    "mahder": "./dist/cli.js"
   },
   "type": "module",
   "engines": {

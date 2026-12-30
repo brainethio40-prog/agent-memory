@@ -4,10 +4,13 @@ import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createMahder,
+  durationHint,
+  looksLikeForget,
   MockEmbeddings,
   OpenAICompatibleEmbeddings,
   OpenAICompatibleLLM,
   SqliteStorage,
+  type DeleteResult,
   type EmbeddingAdapter,
   type Memory,
   type MemoryRecord,
@@ -50,6 +53,7 @@ const embeddings = makeEmbeddings();
 const memory: Memory = createMahder({ llm, embeddings, storage });
 
 const sessions = new Map<string, Array<{ role: "user" | "assistant"; content: string }>>();
+const sessionMeta = new Map<string, { askedExpiry: string[] }>();
 
 function isDeepSeek(): boolean {
   return /deepseek\.com/i.test(providers.baseUrl);
@@ -134,6 +138,9 @@ function publicRecord(record: MemoryRecord) {
     id: record.id,
     content: record.content,
     importance: record.importance,
+    kind: record.metadata.kind ?? "durable",
+    expiresAt: record.metadata.expiresAt ?? null,
+    durationHint: record.metadata.durationHint ?? null,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     lastAccessedAt: record.lastAccessedAt,
@@ -143,6 +150,8 @@ function publicRecord(record: MemoryRecord) {
 function publicHit(hit: SearchResult) {
   return {
     memory: publicRecord(hit.memory),
+    expired: hit.expired,
+    source: hit.source,
     score: {
       total: hit.score.total,
       similarity: hit.score.similarity,
@@ -150,6 +159,12 @@ function publicHit(hit: SearchResult) {
       importance: hit.score.importance,
     },
   };
+}
+
+function looksLikeCorrection(text: string): boolean {
+  return /\b(you were wrong|that was wrong|don't do that|do not do that|you should not have|that was a mistake)\b/i.test(
+    text,
+  );
 }
 
 function ready(): boolean {
@@ -178,26 +193,79 @@ async function handleChat(
 ) {
   const sessionKey = `${userId}:${options.lane}`;
   const history = sessions.get(sessionKey) ?? [];
+  if (options.memoryEnabled && looksLikeForget(message)) {
+    const deletion = await memory.forget({ userId, utterance: message });
+    const names = deletion.contents.length
+      ? deletion.contents.map((row) => `“${row}”`).join("; ")
+      : "nothing matching";
+    const reply = deletion.removed
+      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}.`
+      : "I did not find a stored memory matching that. Nothing was kept that I could delete.";
+    history.push({ role: "user", content: message }, { role: "assistant", content: reply });
+    sessions.set(sessionKey, history.slice(-40));
+    return {
+      reply,
+      memoryEnabled: true,
+      forgot: true,
+      deletion,
+      recalled: [],
+      saved: [],
+      memories: await listMemories(userId),
+    };
+  }
+
+  if (options.memoryEnabled && looksLikeCorrection(message)) {
+    await memory.noteLesson({
+      userId,
+      step: "user correction",
+      cause: "the previous approach the user rejected",
+      fix: message.slice(0, 240),
+      context: message,
+    });
+  }
+
   const recalled = options.memoryEnabled
     ? await memory.search({ userId, query: message, limit: 6 })
     : [];
+  const meta = sessionMeta.get(sessionKey) ?? { askedExpiry: [] };
   const memoryBlock =
     recalled.length === 0
       ? "No long-term memories yet."
       : recalled
-          .map((hit, i) => `${i + 1}. ${hit.memory.content} (score ${hit.score.total.toFixed(2)})`)
+          .map((hit, i) => {
+            const saved = hit.source.savedAt;
+            const exp = hit.expired ? " EXPIRED" : "";
+            const hint = durationHint(hit.memory);
+            return `${i + 1}. [${hit.memory.id} saved ${saved}${exp}${hint ? ` duration ${hint}` : ""}] ${hit.memory.content}`;
+          })
           .join("\n");
 
   const transcript = [...history.slice(-12), { role: "user" as const, content: message }]
     .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
     .join("\n");
 
+  const early = history.length < 4;
+  const asked = new Set(meta.askedExpiry);
+  const pendingExpiry = recalled.filter(
+    (hit) =>
+      !hit.expired &&
+      hit.memory.metadata.kind === "temporary" &&
+      !hit.memory.metadata.expiresAt &&
+      !asked.has(hit.memory.id),
+  );
+  const mayAsk = early && pendingExpiry.length > 0;
+
   const system = options.memoryEnabled
     ? `You are Mahder (ማህደር), a helpful personal assistant with long-term memory.
-Use recalled facts only as silent context. Answer the user's question directly and naturally.
-Never mention memories, scores, that something was stored, or that the user asked you to share it.
-Do not add disclaimers like "you asked, so I'm sharing it" or "I won't bring that up unless you ask."
-If a fact is relevant, just state it. Be concise. You are Mahder, not any other assistant brand.
+Use recalled facts as context. Answer the user's question directly and naturally.
+When you use a stored fact, you may briefly cite when it was saved (date only).
+Never invent that you stored something you did not. Never mention scores.
+If a recalled fact is marked EXPIRED, speak with uncertainty. Example: "You went to Bahir Dar and said you would return in two to three weeks. I am not sure whether you have returned."
+Do not assert a temporary state after its expected end.
+Asking must be restrained. If the user stayed silent about a follow-up, do not ask again.
+${mayAsk ? `You may ask once when the temporary state ends, about: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions in this turn."}
+If the user is asking what you remember (push), summarize relevant stored facts. If they ask a specific question (pull), answer from matching facts only.
+Be concise. You are Mahder, not any other assistant brand.
 
 Recalled facts:
 ${memoryBlock}`
@@ -214,6 +282,10 @@ Be concise. You are Mahder, not any other assistant brand.`;
 
   history.push({ role: "user", content: message }, { role: "assistant", content: reply });
   sessions.set(sessionKey, history.slice(-40));
+  if (mayAsk && pendingExpiry[0]) {
+    meta.askedExpiry.push(pendingExpiry[0].memory.id);
+    sessionMeta.set(sessionKey, meta);
+  }
 
   const saved = options.memoryEnabled
     ? await memory.add({
@@ -313,14 +385,15 @@ const server = createServer(async (req, res) => {
       }
       const id = url.searchParams.get("id");
       if (id) {
-        json(res, 200, { removed: await memory.delete({ id }) });
+        const deletion: DeleteResult = await memory.delete({ id });
+        json(res, 200, { deletion, memories: await listMemories(me.id) });
         return;
       }
-      const removed = await memory.delete({ userId: me.id });
+      const deletion = await memory.delete({ userId: me.id });
       for (const key of [...sessions.keys()]) {
         if (key === me.id || key.startsWith(`${me.id}:`)) sessions.delete(key);
       }
-      json(res, 200, { removed });
+      json(res, 200, { deletion, memories: [] });
       return;
     }
 

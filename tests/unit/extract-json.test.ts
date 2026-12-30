@@ -20,7 +20,13 @@ describe("extractFacts", () => {
     );
 
     await expect(extractFacts(llm, "moved")).resolves.toEqual([
-      { content: "User lives in Berlin", importance: 1 },
+      {
+        content: "User lives in Berlin",
+        importance: 1,
+        kind: "durable",
+        expiresAt: null,
+        durationHint: null,
+      },
     ]);
   });
 });

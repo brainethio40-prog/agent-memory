@@ -1,10 +1,15 @@
 import { parseJsonFromLlm } from "./json.js";
 import { clamp01 } from "./similarity.js";
-import type { ExtractedFact, LLMAdapter } from "./types.js";
+import type { ExtractedFact, FactKind, LLMAdapter } from "./types.js";
 
 const EXTRACT_SYSTEM = `You extract durable facts from conversation text for long-term agent memory.
-Return JSON only: an array of objects with "content" (short fact) and "importance" (0 to 1).
-Keep facts about people, preferences, places, goals, and constraints.
+Return JSON only: an array of objects:
+{"content":"short fact","importance":0.8,"kind":"durable","expiresAt":null,"durationHint":null}
+
+kind is "durable" for lasting identity, preferences, and history.
+kind is "temporary" for travel, current location, short plans, or moods.
+For temporary facts set durationHint (e.g. "2-3 weeks") and expiresAt as ISO 8601 when the user named an end time; otherwise expiresAt is null.
+Keep facts about people, preferences, places, goals, constraints, and corrections.
 Skip greetings, filler, and one-off chit-chat.
 If nothing should be remembered, return [].`;
 
@@ -33,7 +38,13 @@ function normalizeFact(item: unknown): ExtractedFact | null {
     return null;
   }
 
-  const record = item as { content?: unknown; importance?: unknown };
+  const record = item as {
+    content?: unknown;
+    importance?: unknown;
+    kind?: unknown;
+    expiresAt?: unknown;
+    durationHint?: unknown;
+  };
   if (typeof record.content !== "string" || record.content.trim() === "") {
     return null;
   }
@@ -41,5 +52,17 @@ function normalizeFact(item: unknown): ExtractedFact | null {
   const importance =
     typeof record.importance === "number" ? clamp01(record.importance) : 0.5;
 
-  return { content: record.content.trim(), importance };
+  const kind: FactKind =
+    record.kind === "temporary" || record.kind === "lesson" ? record.kind : "durable";
+
+  const expiresAt =
+    typeof record.expiresAt === "string" && record.expiresAt.trim() !== ""
+      ? record.expiresAt.trim()
+      : null;
+  const durationHint =
+    typeof record.durationHint === "string" && record.durationHint.trim() !== ""
+      ? record.durationHint.trim()
+      : null;
+
+  return { content: record.content.trim(), importance, kind, expiresAt, durationHint };
 }

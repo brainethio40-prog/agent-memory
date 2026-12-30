@@ -1,12 +1,21 @@
 export { createMahder, createMemory, Memory } from "./core/memory.js";
+export { isWipeAll, looksLikeForget } from "./core/forget.js";
+export { durationHint, factExpiry, factKind, isExpired } from "./core/time.js";
 export type {
   AddInput,
+  AnswerSource,
   DecayOptions,
   DeleteInput,
+  DeleteResult,
+  DeleteStoreClear,
   EmbeddingAdapter,
   ExtractedFact,
+  FactKind,
+  ForgetInput,
+  LessonInput,
   LLMAdapter,
   MemoryConfig,
+  MemoryHistoryEntry,
   MemoryRecord,
   RankWeights,
   ScoreBreakdown,
@@ -19,6 +28,8 @@ export { OpenAICompatibleLLM } from "./adapters/llm/openai-compatible.js";
 export type { OpenAICompatibleLLMOptions } from "./adapters/llm/openai-compatible.js";
 export { AnthropicLLM } from "./adapters/llm/anthropic.js";
 export type { AnthropicLLMOptions } from "./adapters/llm/anthropic.js";
+export { GoogleLLM } from "./adapters/llm/google.js";
+export type { GoogleLLMOptions } from "./adapters/llm/google.js";
 export { MockLLM } from "./adapters/llm/mock.js";
 export type { MockLLMHandler } from "./adapters/llm/mock.js";
 

@@ -4,16 +4,25 @@ import {
   DEFAULT_SEARCH_LIMIT,
 } from "./defaults.js";
 import { applyDecay } from "./decay.js";
+import { deletionReceipt } from "./delete-result.js";
 import { extractFacts } from "./extract.js";
+import { classifyForget } from "./forget.js";
 import { mergeRankWeights, scoreMemory } from "./rank.js";
 import { reconcileFact } from "./reconcile.js";
+import { factKind, isExpired } from "./time.js";
 import type {
   AddInput,
+  AnswerSource,
   DecayOptions,
   DeleteInput,
+  DeleteResult,
   EmbeddingAdapter,
+  ExtractedFact,
+  ForgetInput,
+  LessonInput,
   LLMAdapter,
   MemoryConfig,
+  MemoryHistoryEntry,
   MemoryRecord,
   RankWeights,
   SearchInput,
@@ -34,6 +43,24 @@ function requireAdapter<T>(value: T | undefined, message: string): T {
     throw new Error(message);
   }
   return value;
+}
+
+function toSource(record: MemoryRecord): AnswerSource {
+  return {
+    id: record.id,
+    content: record.content,
+    savedAt: record.createdAt.toISOString(),
+    kind: factKind(record),
+  };
+}
+
+function toHit(record: MemoryRecord, score: SearchResult["score"], now: Date): SearchResult {
+  return {
+    memory: record,
+    score,
+    expired: isExpired(record, now),
+    source: toSource(record),
+  };
 }
 
 /**
@@ -71,7 +98,15 @@ export class Memory {
 
     const facts = this.extractFactsEnabled
       ? await extractFacts(this.llm, input.content)
-      : [{ content: input.content, importance: 0.5 }];
+      : [
+          {
+            content: input.content,
+            importance: 0.5,
+            kind: "durable" as const,
+            expiresAt: null,
+            durationHint: null,
+          },
+        ];
 
     if (facts.length === 0) {
       return [];
@@ -92,6 +127,34 @@ export class Memory {
     }
 
     return written;
+  }
+
+  /** Record a reflective lesson after a mistake. Same store as other facts. */
+  async noteLesson(input: LessonInput): Promise<MemoryRecord> {
+    await this.ensureReady();
+    const content = `Lesson: at step "${input.step}", I should not have ${input.cause}. Fix: ${input.fix}.`;
+    const [embedding] = await this.embeddings.embed([content]);
+    return this.storeFact(
+      {
+        userId: input.userId,
+        content,
+        metadata: {
+          kind: "lesson",
+          step: input.step,
+          cause: input.cause,
+          fix: input.fix,
+          context: input.context ?? "",
+        },
+      },
+      {
+        content,
+        importance: 0.85,
+        kind: "lesson",
+        expiresAt: null,
+        durationHint: null,
+      },
+      embedding ?? [],
+    );
   }
 
   /** Return the most relevant memories for a query. */
@@ -116,10 +179,9 @@ export class Memory {
 
     const now = new Date();
     const ranked = candidates
-      .map(({ record, similarity }) => ({
-        memory: record,
-        score: scoreMemory(record, similarity, this.rankWeights, now),
-      }))
+      .map(({ record, similarity }) =>
+        toHit(record, scoreMemory(record, similarity, this.rankWeights, now), now),
+      )
       .sort((a, b) => b.score.total - a.score.total)
       .slice(0, limit);
 
@@ -132,19 +194,46 @@ export class Memory {
     return ranked;
   }
 
-  /** Delete one memory by id, or every memory for a user. */
-  async delete(input: DeleteInput): Promise<number> {
+  /**
+   * Delete one memory, every memory for a user, or memories matching a query.
+   * Returns which stores were cleared. Embeddings sit on the primary row.
+   */
+  async delete(input: DeleteInput): Promise<DeleteResult> {
     await this.ensureReady();
 
     if (input.id) {
-      return (await this.storage.delete(input.id)) ? 1 : 0;
+      const existing = await this.storage.get(input.id);
+      const removed = await this.storage.delete(input.id);
+      return deletionReceipt(removed && existing ? [existing] : []);
+    }
+
+    if (input.query && input.userId) {
+      return this.deleteMatching(input.userId, input.query);
     }
 
     if (input.userId) {
-      return this.storage.deleteByUser(input.userId);
+      const existing = await this.storage.listByUser(input.userId);
+      await this.storage.deleteByUser(input.userId);
+      return deletionReceipt(existing);
     }
 
-    throw new Error("delete() requires an id or a userId");
+    throw new Error("delete() requires an id, a userId, or a userId+query");
+  }
+
+  /**
+   * Conversational forget. Only removes harness memories — never model weights.
+   */
+  async forget(input: ForgetInput): Promise<DeleteResult> {
+    await this.ensureReady();
+    const decision = await classifyForget(this.llm, input.utterance);
+    if (!decision.forget) {
+      return deletionReceipt([]);
+    }
+    if (decision.query === "*") {
+      const result = await this.delete({ userId: input.userId });
+      return { ...result, query: "*" };
+    }
+    return this.deleteMatching(input.userId, decision.query);
   }
 
   /** Fade unused memories and drop those that become unimportant. */
@@ -157,9 +246,22 @@ export class Memory {
     await this.storage.close?.();
   }
 
+  private async deleteMatching(userId: string, query: string): Promise<DeleteResult> {
+    const hits = await this.search({ userId, query, limit: 12 });
+    const kept = hits.filter((hit) => hit.score.similarity >= 0.28 || hit.score.total >= 0.35);
+    const records: MemoryRecord[] = [];
+    for (const hit of kept) {
+      const ok = await this.storage.delete(hit.memory.id);
+      if (ok) {
+        records.push(hit.memory);
+      }
+    }
+    return deletionReceipt(records, query);
+  }
+
   private async storeFact(
     input: AddInput,
-    fact: { content: string; importance: number },
+    fact: ExtractedFact,
     embedding: number[],
   ): Promise<MemoryRecord> {
     const nearby = await this.storage.searchByEmbedding(input.userId, embedding, 5);
@@ -170,14 +272,27 @@ export class Memory {
     );
 
     const now = new Date();
-    const metadata = input.metadata ?? {};
+    const extra = {
+      kind: fact.kind,
+      expiresAt: fact.expiresAt,
+      durationHint: fact.durationHint,
+      ...(input.metadata ?? {}),
+    };
 
     if (decision.action === "update") {
+      const previous = await this.storage.get(decision.id);
+      const history: MemoryHistoryEntry[] = Array.isArray(previous?.metadata.history)
+        ? [...(previous.metadata.history as MemoryHistoryEntry[])]
+        : [];
+      if (previous) {
+        history.push({ at: previous.updatedAt.toISOString(), content: previous.content });
+      }
+
       const [updatedEmbedding] = await this.embeddings.embed([decision.content]);
       await this.storage.update(decision.id, {
         content: decision.content,
         importance: decision.importance,
-        metadata,
+        metadata: { ...extra, history },
         embedding: updatedEmbedding ?? embedding,
         updatedAt: now,
         lastAccessedAt: now,
@@ -191,7 +306,7 @@ export class Memory {
       id: newId(),
       userId: input.userId,
       content: fact.content,
-      metadata,
+      metadata: extra,
       importance: fact.importance,
       createdAt: now,
       updatedAt: now,

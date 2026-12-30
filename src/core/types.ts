@@ -1,3 +1,10 @@
+export type FactKind = "durable" | "temporary" | "lesson";
+
+export interface MemoryHistoryEntry {
+  at: string;
+  content: string;
+}
+
 /** A stored fact after extraction, or an updated fact. */
 export interface MemoryRecord {
   id: string;
@@ -36,12 +43,54 @@ export interface ScoreBreakdown {
 export interface SearchResult {
   memory: MemoryRecord;
   score: ScoreBreakdown;
+  /** True when a temporary fact's expected end time has passed. */
+  expired: boolean;
+  source: AnswerSource;
+}
+
+export interface AnswerSource {
+  id: string;
+  content: string;
+  savedAt: string;
+  kind: FactKind | string;
+}
+
+export interface DeleteStoreClear {
+  name: "primary" | "embeddings" | "cache" | "logs";
+  cleared: boolean;
+  entries: number;
+  note?: string;
+}
+
+/** Honest proof of deletion. Embeddings live in the primary row; there is no separate vector DB. */
+export interface DeleteResult {
+  ok: boolean;
+  removed: number;
+  ids: string[];
+  contents: string[];
+  stores: DeleteStoreClear[];
+  query?: string;
 }
 
 export interface DeleteInput {
   id?: string;
   /** When set without id, deletes every memory for this user. */
   userId?: string;
+  /** Semantic forget: delete memories matching this query for userId. */
+  query?: string;
+}
+
+export interface ForgetInput {
+  userId: string;
+  utterance: string;
+}
+
+export interface LessonInput {
+  userId: string;
+  step: string;
+  cause: string;
+  fix: string;
+  context?: string;
 }
 
 export interface DecayOptions {
@@ -110,4 +159,8 @@ export interface StorageAdapter {
 export interface ExtractedFact {
   content: string;
   importance: number;
+  kind: FactKind;
+  /** ISO timestamp when a temporary state is expected to end. */
+  expiresAt: string | null;
+  durationHint: string | null;
 }

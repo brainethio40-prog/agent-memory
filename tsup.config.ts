@@ -1,8 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts"],
+  entry: ["src/index.ts", "src/cli.ts"],
   format: ["esm"],
   dts: true,
   sourcemap: true,
@@ -10,11 +10,12 @@ export default defineConfig({
   target: "es2022",
   platform: "node",
   async onSuccess() {
-    const path = "dist/index.js";
-    const source = readFileSync(path, "utf8").replaceAll(
-      'from "sqlite"',
-      'from "node:sqlite"',
-    );
-    writeFileSync(path, source);
+    for (const name of readdirSync("dist")) {
+      if (!name.endsWith(".js")) continue;
+      const path = `dist/${name}`;
+      const source = readFileSync(path, "utf8");
+      if (!source.includes('from "sqlite"')) continue;
+      writeFileSync(path, source.replaceAll('from "sqlite"', 'from "node:sqlite"'));
+    }
   },
 });
