@@ -148,9 +148,7 @@ Mahder (ማህደር) is Amharic. Facts can be stored in Amharic, English, or mi
 
 ## Sponsors
 
-If Mahder is useful, you can sponsor the project: [github.com/sponsors/brainethio40-prog](https://github.com/sponsors/brainethio40-prog)
-
-<iframe src="https://github.com/sponsors/brainethio40-prog/button" title="Sponsor brainethio40-prog" height="32" width="114" style="border: 0; border-radius: 6px;"></iframe>
+If Mahder is useful, you can [sponsor the project](https://github.com/sponsors/brainethio40-prog). The **Sponsor** button on this repository comes from `.github/FUNDING.yml`.
 
 ## License
 
