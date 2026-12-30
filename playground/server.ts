@@ -22,6 +22,7 @@ import {
   type SearchResult,
 } from "../src/index.js";
 import { AuthStore } from "./auth.js";
+import { ChatStore } from "./chats.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), "public");
@@ -53,6 +54,7 @@ const providers: Providers = {
 
 const storage = new SqliteStorage(join(root, "playground", "playground.db"));
 const auth = new AuthStore(join(root, "playground", "accounts.db"));
+const chats = new ChatStore(join(root, "playground", "chats.db"));
 const llm = makeLlm();
 const embeddings = makeEmbeddings();
 const memory: Memory = createMahder({ llm, embeddings, storage });
@@ -194,18 +196,29 @@ async function listMemories(userId: string) {
 async function handleChat(
   userId: string,
   message: string,
-  options: { memoryEnabled: boolean; lane: string },
+  options: { memoryEnabled: boolean; lane: string; chatId?: string },
 ) {
   const sessionKey = `${userId}:${options.lane}`;
-  const history = sessions.get(sessionKey) ?? [];
+  const persistChat = options.lane === "main";
+  let chatId = options.chatId;
+  if (persistChat) {
+    if (chatId && !chats.get(userId, chatId)) chatId = undefined;
+    if (!chatId) chatId = chats.create(userId).id;
+  }
+  const history = persistChat && chatId
+    ? chats.history(userId, chatId)
+    : (sessions.get(sessionKey) ?? []);
   if (options.memoryEnabled && looksLikeForgetTheForget(message)) {
     const kept = history.filter(
       (row) => !looksLikeForget(row.content) && !looksLikeMemoryMeta(row.content),
     );
     sessions.set(sessionKey, kept);
     const reply = "Okay. I will not bring that up.";
+    if (persistChat && chatId) chats.append(userId, chatId, message, reply);
     return {
       reply,
+      chatId,
+      chats: chats.list(userId),
       memoryEnabled: true,
       forgot: true,
       deletion: null,
@@ -222,14 +235,16 @@ async function handleChat(
     const reply = deletion.removed
       ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}.`
       : "Okay. There was nothing left in the vault to remove.";
-    if (deletion.query === "*" || deletion.removed > 0) {
-      sessions.set(sessionKey, []);
+    if (persistChat && chatId) {
+      chats.append(userId, chatId, message, reply);
     } else {
       history.push({ role: "user", content: message }, { role: "assistant", content: reply });
       sessions.set(sessionKey, history.slice(-40));
     }
     return {
       reply,
+      chatId,
+      chats: persistChat ? chats.list(userId) : [],
       memoryEnabled: true,
       forgot: true,
       deletion,
@@ -319,8 +334,12 @@ Be concise. You are Mahder, not any other assistant brand.`;
     prompt: transcript,
   });
 
-  history.push({ role: "user", content: message }, { role: "assistant", content: reply });
-  sessions.set(sessionKey, history.slice(-40));
+  if (persistChat && chatId) {
+    chats.append(userId, chatId, message, reply);
+  } else {
+    history.push({ role: "user", content: message }, { role: "assistant", content: reply });
+    sessions.set(sessionKey, history.slice(-40));
+  }
   if (mayAsk && pendingExpiry[0]) {
     meta.askedExpiry.push(pendingExpiry[0].memory.id);
     sessionMeta.set(sessionKey, meta);
@@ -340,6 +359,8 @@ Be concise. You are Mahder, not any other assistant brand.`;
 
   return {
     reply,
+    chatId,
+    chats: persistChat ? chats.list(userId) : [],
     memoryEnabled: options.memoryEnabled,
     recalled: recalled.map(publicHit),
     saved: saved.map(publicRecord),
@@ -452,6 +473,52 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/chats") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
+      json(res, 200, { chats: chats.list(me.id) });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/chats") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
+      json(res, 200, { chat: chats.create(me.id), chats: chats.list(me.id) });
+      return;
+    }
+
+    const chatOne = url.pathname.match(/^\/api\/chats\/([^/]+)$/);
+    if (chatOne && req.method === "GET") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
+      const found = chats.get(me.id, chatOne[1] ?? "");
+      if (!found) {
+        json(res, 404, { error: "Chat not found" });
+        return;
+      }
+      json(res, 200, found);
+      return;
+    }
+
+    if (chatOne && req.method === "DELETE") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
+      json(res, 200, { ok: chats.remove(me.id, chatOne[1] ?? ""), chats: chats.list(me.id) });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/chat") {
       const me = auth.userFromRequest(req);
       if (!me) {
@@ -468,6 +535,7 @@ const server = createServer(async (req, res) => {
         message?: string;
         memoryEnabled?: boolean;
         lane?: string;
+        chatId?: string;
       };
       const message = payload.message?.trim() ?? "";
       if (!message) {
@@ -480,6 +548,7 @@ const server = createServer(async (req, res) => {
         await handleChat(me.id, message, {
           memoryEnabled: payload.memoryEnabled !== false,
           lane: payload.lane?.trim() || "main",
+          chatId: payload.chatId?.trim() || undefined,
         }),
       );
       return;

@@ -31,9 +31,12 @@ const recallMain = document.getElementById("recallMain");
 let me = null;
 let mode = "register";
 let inner = null;
+let chatId = null;
+let listening = false;
+let speakReplies = false;
 let memoryOn = localStorage.getItem(KEY_MEMORY) !== "0";
 let compareOn = localStorage.getItem(KEY_COMPARE) === "1";
-const chats = [];
+let chats = [];
 
 function firstName(name) {
   return (name || "there").trim().split(/\s+/)[0];
@@ -75,7 +78,7 @@ function showUser(user) {
   document.getElementById("accountEmail").textContent = user.email;
   document.getElementById("avatar").textContent = (user.name[0] || "M").toUpperCase();
   document.getElementById("accountHint").textContent = user.email;
-  renderChats();
+  loadChats();
   syncToggles();
   input.focus();
 }
@@ -179,14 +182,52 @@ function escapeHtml(text) {
 
 function renderChats() {
   chatList.innerHTML = "";
-  const items = chats.length ? chats : [{ title: "New chat", active: true }];
+  const items = chats.length ? chats : [];
+  if (!items.length) {
+    const emptyChats = document.createElement("p");
+    emptyChats.className = "chat-empty";
+    emptyChats.textContent = "No saved chats yet";
+    chatList.append(emptyChats);
+    return;
+  }
   for (const chat of items) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "chat-item" + (chat.active ? " active" : "");
-    btn.textContent = chat.title;
+    btn.className = "chat-item" + (chat.id === chatId ? " active" : "");
+    btn.textContent = chat.title || "New chat";
+    btn.addEventListener("click", () => openChat(chat.id));
     chatList.append(btn);
   }
+}
+
+async function loadChats() {
+  const res = await fetch("/api/chats", { credentials: "include" });
+  if (!res.ok) return;
+  const data = await res.json();
+  chats = data.chats || [];
+  renderChats();
+}
+
+async function openChat(id) {
+  const res = await fetch("/api/chats/" + encodeURIComponent(id), { credentials: "include" });
+  if (!res.ok) return;
+  const data = await res.json();
+  chatId = data.chat.id;
+  compareOn = false;
+  persist();
+  syncToggles();
+  stage.classList.add("chatting");
+  empty.hidden = true;
+  thread.hidden = false;
+  thread.innerHTML = "";
+  inner = document.createElement("div");
+  inner.className = "thread-inner";
+  thread.append(inner);
+  for (const msg of data.messages || []) {
+    addMessage(msg.role, msg.content, "", inner);
+  }
+  renderChats();
+  input.focus();
 }
 
 function resizeInput() {
@@ -195,7 +236,8 @@ function resizeInput() {
   send.disabled = !input.value.trim();
 }
 
-function resetChat() {
+async function resetChat() {
+  chatId = null;
   stage.classList.remove("chatting");
   empty.hidden = compareOn;
   thread.hidden = true;
@@ -206,6 +248,7 @@ function resetChat() {
   renderRecall([]);
   input.value = "";
   resizeInput();
+  renderChats();
   syncToggles();
   input.focus();
 }
@@ -222,7 +265,7 @@ async function chatOnce(message, memoryEnabled, lane, target) {
       method: "POST",
       credentials: "include",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message, memoryEnabled, lane }),
+      body: JSON.stringify({ message, memoryEnabled, lane, chatId: lane === "main" ? chatId : undefined }),
     });
     const data = await res.json();
     setTyping(false, target);
@@ -232,6 +275,12 @@ async function chatOnce(message, memoryEnabled, lane, target) {
       .filter((row) => row && (row.content || row.id));
     addMessage("assistant", data.reply, "", target, data.memoryEnabled && sources.length ? sources : []);
     if (data.deletion) playForgetStream(data.deletion);
+    if (data.chatId && lane === "main") {
+      chatId = data.chatId;
+      if (data.chats) chats = data.chats;
+      renderChats();
+    }
+    if (speakReplies && data.reply) speakText(data.reply);
     return data;
   } catch (err) {
     setTyping(false, target);
@@ -297,8 +346,6 @@ form.addEventListener("submit", async (e) => {
   if (!message) return;
   input.value = "";
   resizeInput();
-  if (!chats[0]) chats.unshift({ title: message.slice(0, 42), active: true });
-  renderChats();
   send.disabled = true;
   try {
     if (compareOn) {
@@ -400,7 +447,60 @@ document.getElementById("clearAllMem").addEventListener("click", async () => {
   await loadLibrary();
 });
 
-document.getElementById("newChat").addEventListener("click", resetChat);
+document.getElementById("newChat").addEventListener("click", () => resetChat());
+
+function speakText(text) {
+  if (!window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text.replace(/\s+/g, " ").slice(0, 800));
+  utter.rate = 1;
+  window.speechSynthesis.speak(utter);
+}
+
+function toggleVoice() {
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = document.getElementById("micBtn");
+  if (!Speech) {
+    addMessage("assistant", "Voice is not supported in this browser. Try Chrome or Edge.", "error");
+    return;
+  }
+  if (listening) {
+    listening = false;
+    btn.classList.remove("listening");
+    return;
+  }
+  const rec = new Speech();
+  rec.lang = navigator.language || "en-US";
+  rec.interimResults = true;
+  rec.continuous = false;
+  listening = true;
+  speakReplies = true;
+  btn.classList.add("listening");
+  rec.onresult = (event) => {
+    let said = "";
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      said += event.results[i][0].transcript;
+    }
+    input.value = said.trim();
+    resizeInput();
+    if (event.results[event.results.length - 1].isFinal && said.trim()) {
+      listening = false;
+      btn.classList.remove("listening");
+      form.requestSubmit();
+    }
+  };
+  rec.onerror = () => {
+    listening = false;
+    btn.classList.remove("listening");
+  };
+  rec.onend = () => {
+    listening = false;
+    btn.classList.remove("listening");
+  };
+  rec.start();
+}
+
+document.getElementById("micBtn").addEventListener("click", toggleVoice);
 document.getElementById("accountBtn").addEventListener("click", () => {
   document.getElementById("accountDlg").showModal();
 });
