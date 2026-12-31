@@ -70,6 +70,10 @@ export interface DeleteResult {
   contents: string[];
   stores: DeleteStoreClear[];
   query?: string;
+  /** When the delete ran. */
+  deletedAt: string;
+  /** True if a targeted record could not be removed. Empty match is leftover: false. */
+  leftover: boolean;
 }
 
 export interface DeleteInput {

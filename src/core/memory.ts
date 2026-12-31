@@ -225,6 +225,12 @@ export class Memory {
     return ranked;
   }
 
+  /** Direct lookup. Does not rank or emit a search event. */
+  async get(id: string): Promise<MemoryRecord | null> {
+    await this.ensureReady();
+    return this.storage.get(id);
+  }
+
   /**
    * Delete one memory, every memory for a user, or memories matching a query.
    * Returns which stores were cleared. Embeddings sit on the primary row.
@@ -235,7 +241,9 @@ export class Memory {
     if (input.id) {
       const existing = await this.storage.get(input.id);
       const removed = await this.storage.delete(input.id);
-      const result = deletionReceipt(removed && existing ? [existing] : []);
+      const result = deletionReceipt(removed && existing ? [existing] : [], {
+        missingTarget: !existing || !removed,
+      });
       emitDeletion(this.events, result, {
         type: "delete.locate",
         at: nowIso(),
@@ -310,13 +318,16 @@ export class Memory {
     const hits = await this.search({ userId, query, limit: 12 });
     const kept = hits.filter((hit) => hit.score.similarity >= 0.28 || hit.score.total >= 0.35);
     const records: MemoryRecord[] = [];
+    let failedRemoves = 0;
     for (const hit of kept) {
       const ok = await this.storage.delete(hit.memory.id);
       if (ok) {
         records.push(hit.memory);
+      } else {
+        failedRemoves += 1;
       }
     }
-    const result = deletionReceipt(records, query);
+    const result = deletionReceipt(records, { query, failedRemoves });
     emitDeletion(this.events, result, {
       type: "delete.locate",
       at: nowIso(),

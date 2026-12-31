@@ -38,4 +38,22 @@ describe("SqliteStorage", () => {
 
     await storage.close();
   });
+
+  it("removes the row and its embedding so lookup and search both miss it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-mahder-"));
+    const storage = new SqliteStorage(join(dir, "test.db"));
+    await storage.init();
+
+    await storage.insert(record("tea", [1, 0, 0]));
+    await storage.insert(record("city", [0, 1, 0]));
+    expect(await storage.delete("tea")).toBe(true);
+
+    expect(await storage.get("tea")).toBeNull();
+    expect(await storage.listAll()).toHaveLength(1);
+    const hits = await storage.searchByEmbedding("u1", [1, 0, 0], 5);
+    expect(hits.map((hit) => hit.record.id)).not.toContain("tea");
+    expect(hits[0]?.record.id).toBe("city");
+
+    await storage.close();
+  });
 });

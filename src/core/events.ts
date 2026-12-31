@@ -45,7 +45,7 @@ export function emitDeletion(bus: MemoryEventBus, result: DeleteResult, locate: 
     type: "delete.confirm",
     at: nowIso(),
     removed: result.removed,
-    leftover: result.stores.some((store) => !store.cleared),
+    leftover: result.leftover,
   });
 }
 

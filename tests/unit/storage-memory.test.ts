@@ -30,6 +30,10 @@ describe("InMemoryStorage", () => {
     expect((await storage.get("1"))?.content).toBe("likes green tea");
 
     expect(await storage.delete("2")).toBe(true);
+    expect(await storage.get("2")).toBeNull();
+    expect((await storage.searchByEmbedding("u1", [0, 1], 5)).map((hit) => hit.record.id)).not.toContain(
+      "2",
+    );
     expect(await storage.deleteByUser("u1")).toBe(1);
     expect(await storage.listByUser("u2")).toHaveLength(1);
   });

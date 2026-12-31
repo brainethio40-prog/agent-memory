@@ -1,6 +1,10 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MockEmbeddings } from "../../src/adapters/embeddings/mock.js";
 import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
+import { SqliteStorage } from "../../src/adapters/storage/sqlite.js";
 import { looksLikeForget, looksLikeForgetTheForget } from "../../src/core/forget.js";
 import { createMahder, createMemory } from "../../src/core/memory.js";
 import { createScriptedLLM } from "../helpers/scripted-llm.js";
@@ -74,12 +78,58 @@ describe("Memory", () => {
     await memory.add({ userId: "u2", content: "User: I am a nurse." });
 
     expect(stored).toBeDefined();
+    expect(await memory.get(stored!.id)).not.toBeNull();
     const one = await memory.delete({ id: stored!.id });
     expect(one.removed).toBe(1);
     expect(one.ids).toEqual([stored!.id]);
+    expect(one.leftover).toBe(false);
+    expect(one.ok).toBe(true);
+    expect(one.deletedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(one.stores.find((store) => store.name === "embeddings")?.entries).toBe(1);
+    expect(one.stores.find((store) => store.name === "primary")?.cleared).toBe(true);
+    expect(await memory.get(stored!.id)).toBeNull();
     expect(await memory.search({ userId: "u1", query: "tea" })).toHaveLength(0);
     expect((await memory.delete({ userId: "u2" })).removed).toBe(1);
+    await memory.close();
+  });
+
+  it("says leftover when a targeted id is already gone", async () => {
+    const memory = setup();
+    const missing = await memory.delete({ id: "00000000-0000-4000-8000-000000000000" });
+    expect(missing.removed).toBe(0);
+    expect(missing.ok).toBe(false);
+    expect(missing.leftover).toBe(true);
+    expect(missing.stores.find((store) => store.name === "primary")?.cleared).toBe(false);
+    await memory.close();
+  });
+
+  it("cannot be found by search or get after sqlite delete", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-mahder-"));
+    const storage = new SqliteStorage(join(dir, "delete.db"));
+    const memory = createMahder({
+      llm: createScriptedLLM(),
+      embeddings: new MockEmbeddings(),
+      storage,
+      autoDecay: false,
+    });
+    const [stored] = await memory.add({ userId: "u1", content: "User: I like tea." });
+    expect(stored).toBeDefined();
+    const embedding = [...stored!.embedding];
+    const result = await memory.delete({ id: stored!.id });
+
+    expect(result.ok).toBe(true);
+    expect(result.leftover).toBe(false);
+    expect(result.stores.map((store) => store.name)).toEqual([
+      "primary",
+      "embeddings",
+      "cache",
+      "logs",
+    ]);
+    expect(await memory.get(stored!.id)).toBeNull();
+    expect(await storage.get(stored!.id)).toBeNull();
+    expect(await memory.search({ userId: "u1", query: "tea" })).toHaveLength(0);
+    const vectorHits = await storage.searchByEmbedding("u1", embedding, 5);
+    expect(vectorHits.map((hit) => hit.record.id)).not.toContain(stored!.id);
     await memory.close();
   });
 
