@@ -6,6 +6,7 @@ import { MockEmbeddings } from "../../src/adapters/embeddings/mock.js";
 import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
 import { SqliteStorage } from "../../src/adapters/storage/sqlite.js";
 import {
+  exceptFromForget,
   factMatchesForgetTopic,
   forgottenTokens,
   isWipeAll,
@@ -41,6 +42,10 @@ describe("forget intent", () => {
     );
     expect(looksLikeForget("then where did you stored this information")).toBe(false);
     expect(looksLikeForget("okay remove the information about the department")).toBe(true);
+    expect(looksLikeForget("forget them")).toBe(true);
+    expect(looksLikeForget("forget everything about me except my name")).toBe(true);
+    expect(isWipeAll("forget everything about me except my name")).toBe(false);
+    expect(exceptFromForget("forget everything about me except my name")).toBe("name");
     expect(looksLikeForgetClarification("I said not Department I see the Border trip")).toBe(true);
     expect(looksLikeForgetClarification("not that only you have")).toBe(false);
     expect(looksLikeVaultQuestion("where did you store this information")).toBe(true);
@@ -211,6 +216,42 @@ describe("Memory", () => {
     });
     expect(result.contents.join(" ")).toMatch(/tea/i);
     expect(result.contents.join(" ")).not.toMatch(/Paris/i);
+    expect(result.removed).toBe(1);
+    expect((await memory.search({ userId: "u1", query: "Paris" }))[0]?.memory.content).toMatch(/Paris/);
+    await memory.close();
+  });
+
+  it("keeps name facts when asked to forget everything except the name", async () => {
+    const memory = setup();
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    await memory.add({ userId: "u1", content: "User: I lives in Paris." });
+    await memory.add({
+      userId: "u1",
+      content: "User: my name is Aymen Ahmedin",
+    });
+    const result = await memory.forget({
+      userId: "u1",
+      utterance: "forget everything about me except my name",
+    });
+    expect(result.removed).toBeGreaterThan(0);
+    expect(result.contents.join(" ")).not.toMatch(/name is Aymen/i);
+    const kept = await memory.search({ userId: "u1", query: "Aymen", kind: "any", limit: 8 });
+    expect(kept.some((hit) => /name/i.test(hit.memory.content))).toBe(true);
+    expect(await memory.search({ userId: "u1", query: "tea" }).then((hits) => hits.map((h) => h.memory.content).join(" "))).not.toMatch(
+      /tea/i,
+    );
+    await memory.close();
+  });
+
+  it("deletes last retrieved ids when forget them is passed those ids", async () => {
+    const memory = setup();
+    const [tea] = await memory.add({ userId: "u1", content: "User: I like tea." });
+    await memory.add({ userId: "u1", content: "User: I lives in Paris." });
+    const result = await memory.forget({
+      userId: "u1",
+      utterance: "forget them",
+      ids: tea ? [tea.id] : [],
+    });
     expect(result.removed).toBe(1);
     expect((await memory.search({ userId: "u1", query: "Paris" }))[0]?.memory.content).toMatch(/Paris/);
     await memory.close();

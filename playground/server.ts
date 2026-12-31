@@ -13,6 +13,7 @@ import {
   isWipeAll,
   looksLikeForget,
   looksLikeForgetClarification,
+  looksLikeForgetThem,
   looksLikeForgetTheForget,
   looksLikeMemoryMeta,
   looksLikeModelUnlearn,
@@ -75,12 +76,19 @@ type SessionMeta = {
   pendingWipe: boolean;
   pendingForget: boolean;
   forgottenTokens: string[];
+  lastIds: string[];
 };
 
 const sessionMeta = new Map<string, SessionMeta>();
 
 function emptyMeta(): SessionMeta {
-  return { askedExpiry: [], pendingWipe: false, pendingForget: false, forgottenTokens: [] };
+  return {
+    askedExpiry: [],
+    pendingWipe: false,
+    pendingForget: false,
+    forgottenTokens: [],
+    lastIds: [],
+  };
 }
 
 async function withActivity<T>(fn: () => Promise<T>): Promise<{ value: T; activity: MemoryEvent[] }> {
@@ -277,9 +285,9 @@ async function handleChat(
     };
   }
 
-  async function applyForget(utterance: string, confirm?: boolean) {
+  async function applyForget(utterance: string, confirm?: boolean, ids?: string[]) {
     const { value: deletion, activity } = await withActivity(() =>
-      memory.forget({ userId, utterance, confirm }),
+      memory.forget({ userId, utterance, confirm, ids }),
     );
     if (deletion.needsConfirm) {
       meta.pendingForget = true;
@@ -290,6 +298,7 @@ async function handleChat(
     }
     if (deletion.removed > 0) {
       meta.pendingForget = false;
+      meta.lastIds = [];
       const kept = (await listMemories(userId)).map((row) => row.content);
       meta.forgottenTokens = forgottenTokens(deletion.contents, kept);
     } else {
@@ -342,6 +351,15 @@ async function handleChat(
   }
 
   if (options.memoryEnabled && looksLikeForget(message)) {
+    if (looksLikeForgetThem(message)) {
+      if (!meta.lastIds.length) {
+        return finish(
+          "Which facts? Name the topic, or ask something first so I have rows to remove.",
+          { forgot: false, deletion: null },
+        );
+      }
+      return applyForget(message, false, meta.lastIds);
+    }
     if (isWipeAll(message)) {
       meta.pendingWipe = true;
       const reply =
@@ -423,7 +441,7 @@ Current date and time: ${clock}
 - Do not dump a list of memories on a greeting. Greet briefly.
 - If a recalled fact is marked EXPIRED, answer with honest uncertainty about that fact only.
 - Do not invent personal facts the user did not tell you. Never mention scores, ids, or similarity.
-- Never claim you deleted a memory. Only the harness can delete. Do not restore a fact that was removed. If Recalled facts still name a place or plan, that remaining fact is true — answer from it. Forgetting a move does not erase a job or shop location that is still listed below.
+- Never claim you deleted or will ignore a memory. Only the harness can delete. If Recalled facts still name a place or plan, that remaining fact is true — answer from it. Forgetting a move does not erase a job or shop location that is still listed below.
 - Personal facts live in the Mahder Library (SQLite vault). You can tell the user to open Library. Do not say you cannot see storage.
 ${casual ? "- The user did not ask a question. If one stored fact is clearly relevant, mention it once (push). Do not dump a list." : "- Answer the question. You may pull stored facts that match it."}
 ${mayAsk ? `You may ask once when this temporary state ends: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions."}
@@ -468,6 +486,7 @@ Be concise. You are Mahder, not any other assistant brand.`;
     history.push({ role: "user", content: message }, { role: "assistant", content: turn.reply });
     sessions.set(sessionKey, history.slice(-40));
   }
+  meta.lastIds = turn.recalled.map((hit) => hit.memory.id);
   sessionMeta.set(sessionKey, meta);
 
   return {

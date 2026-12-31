@@ -97,6 +97,8 @@ export interface ForgetInput {
   utterance: string;
   /** Required for wipe-all ("forget everything"). Specific topics do not need it. */
   confirm?: boolean;
+  /** Delete these ids (e.g. "forget them" = last retrieved facts). */
+  ids?: string[];
 }
 
 export interface LessonInput {

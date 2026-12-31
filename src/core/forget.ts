@@ -35,6 +35,9 @@ export function looksLikeForget(utterance: string): boolean {
   return (
     /\bforget what i (told|gave) you\b/i.test(utterance) ||
     /\bforget about\b/i.test(utterance) ||
+    /\bforget (them|those|it|this|that)\b/i.test(utterance) ||
+    /\bforget everything\b/i.test(utterance) ||
+    /\bkeep only (my )?name\b/i.test(utterance) ||
     /\b(erase|wipe|unlearn|forget|remove|delete) (all |everything |this |that |the |my )?(information|info|memories|facts?|what)\b/i.test(
       utterance,
     ) ||
@@ -42,6 +45,17 @@ export function looksLikeForget(utterance: string): boolean {
     /\b(wipe|clear) (my |the |all )?memor/i.test(utterance) ||
     /\berase the information i gave\b/i.test(utterance)
   );
+}
+
+export function looksLikeForgetThem(utterance: string): boolean {
+  return /\bforget (them|those|it)\b/i.test(utterance);
+}
+
+/** "except my name" → "name". */
+export function exceptFromForget(utterance: string): string | null {
+  const match = utterance.match(/\bexcept(?: for)? (?:my )?([a-z][a-z ]{0,40})$/i);
+  const topic = match?.[1]?.trim();
+  return topic ? topic : null;
 }
 
 /** Follow-up after a miss, e.g. speech-to-text “department” → “Bahir Dar trip”. */
@@ -156,6 +170,9 @@ export function redactForgotten(text: string, tokens: string[]): string {
 }
 
 export function isWipeAll(utterance: string): boolean {
+  if (exceptFromForget(utterance)) {
+    return false;
+  }
   if (/\babout\b/i.test(utterance) && !/\b(everything|all)\b/i.test(utterance)) {
     return false;
   }

@@ -9,6 +9,7 @@ import { emitDeletion, factKinds, MemoryEventBus, nowIso } from "./events.js";
 import { extractFacts } from "./extract.js";
 import {
   classifyForget,
+  exceptFromForget,
   factMatchesForgetTopic,
   looksLikeForget,
   looksLikeModelUnlearn,
@@ -302,6 +303,42 @@ export class Memory {
       return result;
     }
 
+    if (input.ids?.length) {
+      const records: MemoryRecord[] = [];
+      for (const id of input.ids) {
+        const existing = await this.storage.get(id);
+        const ok = await this.storage.delete(id);
+        if (ok && existing && !isLesson(existing)) {
+          records.push(existing);
+        }
+      }
+      const result = deletionReceipt(records, { query: "them" });
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: result.removed,
+        scope: "id",
+      });
+      return result;
+    }
+
+    const except = exceptFromForget(input.utterance);
+    if (except && looksLikeForget(input.utterance)) {
+      const result = await this.deleteUserFacts(
+        input.userId,
+        (record) =>
+          factMatchesForgetTopic(record.content, except) ||
+          (/\bname\b/i.test(except) && /\bname\b/i.test(record.content)),
+      );
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: result.removed,
+        scope: "user",
+      });
+      return { ...result, query: `* except ${except}` };
+    }
+
     const decision = await classifyForget(this.llm, input.utterance);
     if (!decision.forget) {
       const result = deletionReceipt([]);
@@ -372,8 +409,13 @@ export class Memory {
     });
   }
 
-  private async deleteUserFacts(userId: string): Promise<DeleteResult> {
-    const facts = (await this.storage.listByUser(userId)).filter((record) => !isLesson(record));
+  private async deleteUserFacts(
+    userId: string,
+    keep?: (record: MemoryRecord) => boolean,
+  ): Promise<DeleteResult> {
+    const facts = (await this.storage.listByUser(userId)).filter(
+      (record) => !isLesson(record) && !keep?.(record),
+    );
     for (const record of facts) {
       await this.storage.delete(record.id);
     }

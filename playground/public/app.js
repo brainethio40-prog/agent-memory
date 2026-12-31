@@ -320,8 +320,15 @@ async function chatOnce(message, memoryEnabled, lane, target) {
     const sources = (data.recalled || [])
       .map((hit) => hit.source)
       .filter((row) => row && row.line);
-    addMessage("assistant", data.reply, "", target, data.memoryEnabled && sources.length ? sources : []);
+    addMessage(
+      "assistant",
+      data.reply,
+      "",
+      target,
+      data.memoryEnabled && !data.forgot && sources.length ? sources : [],
+    );
     feedActivity(data.activity);
+    if (data.forgot) renderRecall([]);
     if (data.chatId && lane === "main") {
       chatId = data.chatId;
       if (data.chats) chats = data.chats;

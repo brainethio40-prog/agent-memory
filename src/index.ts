@@ -1,10 +1,12 @@
 export { createMahder, createMemory, Memory } from "./core/memory.js";
 export {
+  exceptFromForget,
   factMatchesForgetTopic,
   forgottenTokens,
   isWipeAll,
   looksLikeForget,
   looksLikeForgetClarification,
+  looksLikeForgetThem,
   looksLikeForgetTheForget,
   looksLikeMemoryMeta,
   looksLikeModelUnlearn,
