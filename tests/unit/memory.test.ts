@@ -7,6 +7,7 @@ import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
 import { SqliteStorage } from "../../src/adapters/storage/sqlite.js";
 import {
   factMatchesForgetTopic,
+  forgottenTokens,
   isWipeAll,
   looksLikeForget,
   looksLikeForgetClarification,
@@ -50,6 +51,12 @@ describe("forget intent", () => {
     );
     expect(factMatchesForgetTopic("User's name is Aymen Ahmedin", "moving to harar")).toBe(false);
     expect(factMatchesForgetTopic("User lives in Addis Ababa", "moving to harar")).toBe(false);
+    expect(
+      forgottenTokens(
+        ["Plans to move to Egypt in 2-3 years"],
+        ["Aymen plans to open a car maintenance shop in Egypt"],
+      ),
+    ).not.toContain("egypt");
     expect(isWipeAll("forget what I told you about tea")).toBe(false);
     expect(isWipeAll("erase the information i gave you from your memory")).toBe(true);
     expect(looksLikeModelUnlearn("forget your training data about cities")).toBe(true);

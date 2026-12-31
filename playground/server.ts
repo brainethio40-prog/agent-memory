@@ -240,13 +240,13 @@ async function handleChat(
   message: string,
   options: { memoryEnabled: boolean; lane: string; chatId?: string },
 ) {
-  const sessionKey = `${userId}:${options.lane}`;
   const persistChat = options.lane === "main";
   let chatId = options.chatId;
   if (persistChat) {
     if (chatId && !chats.get(userId, chatId)) chatId = undefined;
     if (!chatId) chatId = chats.create(userId).id;
   }
+  const sessionKey = persistChat && chatId ? `${userId}:chat:${chatId}` : `${userId}:${options.lane}`;
   const history = persistChat && chatId
     ? chats.history(userId, chatId)
     : (sessions.get(sessionKey) ?? []);
@@ -291,12 +291,7 @@ async function handleChat(
     if (deletion.removed > 0) {
       meta.pendingForget = false;
       const kept = (await listMemories(userId)).map((row) => row.content);
-      meta.forgottenTokens = [
-        ...new Set([
-          ...meta.forgottenTokens,
-          ...forgottenTokens(deletion.contents, kept),
-        ]),
-      ];
+      meta.forgottenTokens = forgottenTokens(deletion.contents, kept);
     } else {
       meta.pendingForget = true;
     }
@@ -394,8 +389,10 @@ async function handleChat(
             })
             .join("\n");
 
+    const keptText = recalled.map((hit) => hit.memory.content).join(" ").toLowerCase();
+    const hideTokens = meta.forgottenTokens.filter((token) => !keptText.includes(token));
     const transcript = [...history.slice(-12), { role: "user" as const, content: message }]
-      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${redactForgotten(m.content, meta.forgottenTokens)}`)
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${redactForgotten(m.content, hideTokens)}`)
       .join("\n");
 
     const early = history.length < 4;
@@ -426,7 +423,7 @@ Current date and time: ${clock}
 - Do not dump a list of memories on a greeting. Greet briefly.
 - If a recalled fact is marked EXPIRED, answer with honest uncertainty about that fact only.
 - Do not invent personal facts the user did not tell you. Never mention scores, ids, or similarity.
-- Never claim you deleted a memory. Only the harness can delete. If something was forgotten, the chat text may show [forgotten] — do not restore or name those topics.
+- Never claim you deleted a memory. Only the harness can delete. Do not restore a fact that was removed. If Recalled facts still name a place or plan, that remaining fact is true — answer from it. Forgetting a move does not erase a job or shop location that is still listed below.
 - Personal facts live in the Mahder Library (SQLite vault). You can tell the user to open Library. Do not say you cannot see storage.
 ${casual ? "- The user did not ask a question. If one stored fact is clearly relevant, mention it once (push). Do not dump a list." : "- Answer the question. You may pull stored facts that match it."}
 ${mayAsk ? `You may ask once when this temporary state ends: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions."}

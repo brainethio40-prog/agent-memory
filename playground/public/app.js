@@ -130,9 +130,11 @@ function uniqueSources(sources) {
       .toLowerCase()
       .replace(/^remembered from[^:]+:\s*/, "")
       .replace(/[^a-z0-9\u1200-\u137F]+/g, " ")
+      .replace(/\b(plans? to|has plans for|aymen|user)\b/g, "")
       .trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
+    const compact = key.split(/\s+/).slice(0, 6).join(" ");
+    if (!compact || seen.has(compact)) continue;
+    seen.add(compact);
     out.push(source);
     if (out.length === 2) break;
   }
