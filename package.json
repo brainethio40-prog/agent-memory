@@ -53,6 +53,7 @@
     "test:integration": "vitest run tests/integration",
     "benchmark": "tsx scripts/benchmark.ts",
     "verify": "node --experimental-transform-types --import ./playground/ts-resolve.mjs scripts/verify.ts",
+    "events:smoke": "node --experimental-transform-types --import ./playground/ts-resolve.mjs scripts/events-smoke.ts",
     "prepublishOnly": "pnpm lint && pnpm test && pnpm build",
     "playground": "node --experimental-transform-types --import ./playground/ts-resolve.mjs playground/server.ts",
     "start": "node --experimental-transform-types --import ./playground/ts-resolve.mjs playground/server.ts"

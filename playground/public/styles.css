@@ -819,36 +819,106 @@ textarea::placeholder {
   color: var(--text);
 }
 
-.sources {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: var(--muted);
-  opacity: 0.75;
-}
-
-.forget-stream {
-  position: fixed;
-  right: 24px;
-  bottom: 92px;
-  width: min(320px, calc(100% - 48px));
+.activity {
+  position: absolute;
+  right: 18px;
+  bottom: 118px;
+  width: min(260px, calc(100% - 36px));
+  height: 112px;
   pointer-events: none;
-  z-index: 8;
+  z-index: 6;
+  overflow: hidden;
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.18) 46%, transparent 72%);
 }
 
-.forget-stream p {
-  margin: 0 0 4px;
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--muted);
+.activity.left {
+  right: auto;
+  left: 18px;
+}
+
+.activity[hidden],
+.activity.off {
+  display: none !important;
+}
+
+.activity-idle,
+.activity-log p {
+  margin: 0;
+  padding: 0 14px;
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: rgba(180, 190, 180, 0.28);
+  line-height: 1.45;
+}
+
+.activity-idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.activity-log {
+  position: absolute;
+  inset: 10px 0 10px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent);
+}
+
+.activity-log p {
   opacity: 0;
-  animation: fadeStream 3.6s ease forwards;
+  animation: fadeStream 7s ease forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-log p {
+    animation: none;
+    opacity: 0.28;
+  }
 }
 
 @keyframes fadeStream {
-  0% { opacity: 0; transform: translateY(6px); }
-  12% { opacity: 0.45; transform: none; }
-  70% { opacity: 0.35; }
+  0% { opacity: 0; transform: translateY(4px); }
+  10% { opacity: 0.32; transform: none; }
+  75% { opacity: 0.22; }
   100% { opacity: 0; }
+}
+
+.lib-h {
+  margin: 16px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--spark);
+}
+
+.sources {
+  margin: 8px 0 0;
+}
+
+.sources summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.8;
+  list-style: none;
+}
+
+.sources p {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sources .tech {
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--muted);
+  opacity: 0.7;
 }
 
 .library-list {
@@ -915,5 +985,15 @@ textarea::placeholder {
   .memory-toggle,
   .compare-toggle {
     font-size: 12px;
+  }
+
+  .activity {
+    position: relative;
+    right: auto;
+    left: auto;
+    bottom: auto;
+    width: min(720px, calc(100% - 24px));
+    height: 56px;
+    margin: 0 auto 8px;
   }
 }

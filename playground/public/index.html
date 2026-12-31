@@ -11,7 +11,7 @@
       rel="stylesheet"
     />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c96442'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/styles.css?v=21" />
+    <link rel="stylesheet" href="/styles.css?v=22" />
   </head>
   <body>
     <div id="gate" class="gate">
@@ -77,11 +77,11 @@
           </h1>
           <div class="examples">
             <button type="button" class="chip" data-fill="I live in Addis Ababa and I am traveling to Bahir Dar for two to three weeks.">Push: tell Mahder a fact</button>
+            <button type="button" class="chip" data-fill="Just got to work. Anything I should keep in mind?">Push: let memory surface</button>
             <button type="button" class="chip" data-fill="Where do I live, and am I still traveling?">Pull: ask from memory</button>
             <button type="button" class="chip" data-fill="Forget what I told you about Bahir Dar.">Forget a topic</button>
           </div>
         </div>
-        <div id="forgetStream" class="forget-stream" hidden></div>
 
         <div id="thread" class="thread" hidden></div>
         <div id="recallMain" class="recall recall-main" hidden></div>
@@ -97,6 +97,11 @@
           </section>
         </div>
 
+        <aside id="activity" class="activity right" aria-hidden="true">
+          <p class="activity-idle">idle</p>
+          <div id="activityLog" class="activity-log"></div>
+        </aside>
+
         <form id="form" class="composer" autocomplete="off">
           <textarea id="input" rows="1" placeholder="How can I help you today?"></textarea>
           <div class="composer-bar">
@@ -110,6 +115,12 @@
               </button>
               <button type="button" class="compare-toggle" id="compareToggle" aria-pressed="false">
                 Compare
+              </button>
+              <button type="button" class="compare-toggle" id="streamToggle" aria-pressed="true" title="Activity stream">
+                Stream
+              </button>
+              <button type="button" class="compare-toggle" id="streamSide" aria-pressed="false" title="Move stream">
+                Left
               </button>
             </div>
             <div class="bar-right">
@@ -129,8 +140,11 @@
     <dialog id="libraryDlg" class="sheet library-sheet">
       <form method="dialog">
         <h2>Memory library</h2>
-        <p class="hint">Each row is a stored fact. Delete removes it from the primary store and its inline embedding.</p>
+        <p class="hint">Facts and lessons are separate. Delete removes a row from the store and its embedding.</p>
+        <h3 class="lib-h">Facts</h3>
         <ul id="libraryList" class="library-list"></ul>
+        <h3 class="lib-h">Lessons</h3>
+        <ul id="lessonList" class="library-list"></ul>
         <div class="sheet-actions">
           <button type="button" class="ghost" id="clearAllMem">Delete all</button>
           <button type="submit" value="close">Close</button>
@@ -149,7 +163,7 @@
       </form>
     </dialog>
 
-    <script src="/app.js?v=21"></script>
+    <script src="/app.js?v=22"></script>
     <script src="/snow.js?v=11"></script>
   </body>
 </html>

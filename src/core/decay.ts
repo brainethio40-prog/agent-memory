@@ -1,5 +1,6 @@
 import { DECAY_PER_DAY, DEFAULT_MIN_IMPORTANCE } from "./defaults.js";
 import { clamp01 } from "./similarity.js";
+import { isLesson } from "./time.js";
 import type { MemoryRecord, StorageAdapter } from "./types.js";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -28,6 +29,9 @@ export async function applyDecay(
   let deleted = 0;
 
   for (const record of records) {
+    if (isLesson(record)) {
+      continue;
+    }
     const importance = decayedImportance(record, now);
     if (importance < minImportance) {
       await storage.delete(record.id);

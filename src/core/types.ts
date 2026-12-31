@@ -31,6 +31,8 @@ export interface SearchInput {
   query: string;
   /** Defaults to 5. */
   limit?: number;
+  /** Default "fact" skips lessons. Use "lesson" or "any" to include them. */
+  kind?: "fact" | "lesson" | "any";
 }
 
 export interface ScoreBreakdown {
@@ -53,6 +55,8 @@ export interface AnswerSource {
   content: string;
   savedAt: string;
   kind: FactKind | string;
+  /** Human line for UIs: "Remembered from 12 May: lives in Berlin". */
+  line: string;
 }
 
 export interface DeleteStoreClear {
@@ -74,6 +78,10 @@ export interface DeleteResult {
   deletedAt: string;
   /** True if a targeted record could not be removed. Empty match is leftover: false. */
   leftover: boolean;
+  /** Wipe-all was requested but confirm was not set. Nothing was deleted. */
+  needsConfirm?: boolean;
+  /** Set when the user asked to change model training, which this library cannot do. */
+  refused?: string;
 }
 
 export interface DeleteInput {
@@ -87,6 +95,8 @@ export interface DeleteInput {
 export interface ForgetInput {
   userId: string;
   utterance: string;
+  /** Required for wipe-all ("forget everything"). Specific topics do not need it. */
+  confirm?: boolean;
 }
 
 export interface LessonInput {

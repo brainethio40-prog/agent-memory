@@ -5,7 +5,13 @@ import { describe, expect, it } from "vitest";
 import { MockEmbeddings } from "../../src/adapters/embeddings/mock.js";
 import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
 import { SqliteStorage } from "../../src/adapters/storage/sqlite.js";
-import { looksLikeForget, looksLikeForgetTheForget } from "../../src/core/forget.js";
+import {
+  isWipeAll,
+  looksLikeForget,
+  looksLikeForgetTheForget,
+  looksLikeModelUnlearn,
+} from "../../src/core/forget.js";
+import { uncertaintyLine } from "../../src/core/time.js";
 import { createMahder, createMemory } from "../../src/core/memory.js";
 import { createScriptedLLM } from "../helpers/scripted-llm.js";
 
@@ -29,6 +35,9 @@ describe("forget intent", () => {
       true,
     );
     expect(looksLikeForget("then where did you stored this information")).toBe(false);
+    expect(isWipeAll("forget what I told you about tea")).toBe(false);
+    expect(isWipeAll("erase the information i gave you from your memory")).toBe(true);
+    expect(looksLikeModelUnlearn("forget your training data about cities")).toBe(true);
   });
 });
 
@@ -69,6 +78,8 @@ describe("Memory", () => {
       expect.arrayContaining([expect.objectContaining({ content: "User lives in Paris" })]),
     );
     expect(hits[0]?.source.id).toBe(hits[0]?.memory.id);
+    expect(hits[0]?.source.line).toMatch(/^Remembered from /);
+    expect(hits[0]?.source.line).not.toMatch(/score|id=/i);
     await memory.close();
   });
 
@@ -137,9 +148,20 @@ describe("Memory", () => {
     const memory = setup();
     await memory.add({ userId: "u1", content: "User: I like tea." });
     await memory.add({ userId: "u1", content: "User: I am a nurse." });
+    const pending = await memory.forget({
+      userId: "u1",
+      utterance: "erase the information i gave you from your memory",
+    });
+    expect(pending.needsConfirm).toBe(true);
+    expect(pending.removed).toBe(0);
+    expect(await memory.search({ userId: "u1", query: "tea" }).then((hits) => hits.length)).toBeGreaterThan(
+      0,
+    );
+
     const result = await memory.forget({
       userId: "u1",
       utterance: "erase the information i gave you from your memory",
+      confirm: true,
     });
     expect(result.removed).toBeGreaterThanOrEqual(2);
     expect(result.query).toBe("*");
@@ -166,8 +188,20 @@ describe("Memory", () => {
       fix: "diff the last good version first",
     });
     expect(lesson.metadata.kind).toBe("lesson");
-    const hits = await memory.search({ userId: "u1", query: "rewritten a working file" });
-    expect(hits[0]?.memory.content).toMatch(/should not have/);
+    expect(await memory.search({ userId: "u1", query: "rewritten a working file" })).toHaveLength(0);
+    expect(
+      (await memory.search({ userId: "u1", query: "rewritten a working file", kind: "lesson" }))[0]
+        ?.memory.id,
+    ).toBe(lesson.id);
+
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    await memory.forget({
+      userId: "u1",
+      utterance: "erase the information i gave you from your memory",
+      confirm: true,
+    });
+    expect(await memory.get(lesson.id)).not.toBeNull();
+    expect(await memory.search({ userId: "u1", query: "tea" })).toHaveLength(0);
     await memory.close();
   });
 
@@ -179,6 +213,8 @@ describe("Memory", () => {
     });
     const hits = await memory.search({ userId: "u1", query: "where is the user" });
     expect(hits.some((hit) => hit.expired)).toBe(true);
+    const expired = hits.find((hit) => hit.expired);
+    expect(uncertaintyLine(expired!.memory)).toMatch(/not sure/i);
     await memory.close();
   });
 
@@ -230,6 +266,21 @@ describe("Memory", () => {
     stop();
     await memory.add({ userId: "u1", content: "User: I am a nurse." });
     expect(events).toHaveLength(before);
+    await memory.close();
+  });
+
+  it("refuses to claim it can change model training", async () => {
+    const memory = setup();
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    const result = await memory.forget({
+      userId: "u1",
+      utterance: "unlearn your training data about tea",
+    });
+    expect(result.refused).toMatch(/harness/i);
+    expect(result.removed).toBe(0);
+    expect(await memory.search({ userId: "u1", query: "tea" }).then((hits) => hits.length)).toBeGreaterThan(
+      0,
+    );
     await memory.close();
   });
 

@@ -4,9 +4,20 @@ export {
   looksLikeForget,
   looksLikeForgetTheForget,
   looksLikeMemoryMeta,
+  looksLikeModelUnlearn,
 } from "./core/forget.js";
-export { durationHint, factExpiry, factKind, isExpired } from "./core/time.js";
-export { MemoryEventBus } from "./core/events.js";
+export {
+  askedExpiry,
+  durationHint,
+  factExpiry,
+  factKind,
+  isExpired,
+  isLesson,
+  shouldAskExpiry,
+  uncertaintyLine,
+} from "./core/time.js";
+export { formatSavedOn, formatSourceLine, toAnswerSource } from "./core/source.js";
+export { activityLine, MemoryEventBus } from "./core/events.js";
 export type {
   AddInput,
   AnswerSource,

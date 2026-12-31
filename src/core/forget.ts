@@ -42,7 +42,21 @@ export function looksLikeForget(utterance: string): boolean {
 }
 
 export function isWipeAll(utterance: string): boolean {
-  return /\b(everything|all (of )?(the )?(information|facts|memories|data)|from your memory|what i (told|gave) you|information i gave)\b/i.test(
+  if (/\babout\b/i.test(utterance) && !/\b(everything|all)\b/i.test(utterance)) {
+    return false;
+  }
+  return (
+    /\b(forget|erase|wipe|clear|unlearn|delete)\b[\s\S]{0,80}\b(everything|all (of )?(my |the )?(information|facts|memories|data))\b/i.test(
+      utterance,
+    ) ||
+    /\b(erase|forget|wipe) (the information i gave|what i (told|gave) you)\b/i.test(utterance) ||
+    /\b(wipe|clear) (my |the |all )?memor/i.test(utterance)
+  );
+}
+
+/** User asked to change the base model's training — out of scope for harness memory. */
+export function looksLikeModelUnlearn(utterance: string): boolean {
+  return /\b(training data|you were trained|base model|model weights|pretrained|core knowledge)\b/i.test(
     utterance,
   );
 }

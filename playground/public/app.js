@@ -1,5 +1,7 @@
 const KEY_MEMORY = "mahder-memory-on";
 const KEY_COMPARE = "mahder-compare";
+const KEY_STREAM = "mahder-stream-on";
+const KEY_STREAM_SIDE = "mahder-stream-side";
 
 const stage = document.getElementById("stage");
 const thread = document.getElementById("thread");
@@ -36,6 +38,8 @@ let listening = false;
 let speakReplies = false;
 let memoryOn = localStorage.getItem(KEY_MEMORY) !== "0";
 let compareOn = localStorage.getItem(KEY_COMPARE) === "1";
+let streamOn = localStorage.getItem(KEY_STREAM) !== "0";
+let streamSide = localStorage.getItem(KEY_STREAM_SIDE) === "left" ? "left" : "right";
 let chats = [];
 
 function firstName(name) {
@@ -53,6 +57,8 @@ function hourGreeting(name) {
 function persist() {
   localStorage.setItem(KEY_MEMORY, memoryOn ? "1" : "0");
   localStorage.setItem(KEY_COMPARE, compareOn ? "1" : "0");
+  localStorage.setItem(KEY_STREAM, streamOn ? "1" : "0");
+  localStorage.setItem(KEY_STREAM_SIDE, streamSide);
 }
 
 function syncToggles() {
@@ -60,6 +66,16 @@ function syncToggles() {
   memoryToggle.setAttribute("aria-pressed", memoryOn ? "true" : "false");
   memoryLabel.textContent = memoryOn ? "Memory: ON" : "Memory: OFF";
   compareToggle.setAttribute("aria-pressed", compareOn ? "true" : "false");
+  const streamToggle = document.getElementById("streamToggle");
+  const streamSideBtn = document.getElementById("streamSide");
+  const activity = document.getElementById("activity");
+  streamToggle?.setAttribute("aria-pressed", streamOn ? "true" : "false");
+  streamSideBtn?.setAttribute("aria-pressed", streamSide === "left" ? "true" : "false");
+  if (streamSideBtn) streamSideBtn.textContent = streamSide === "left" ? "Right" : "Left";
+  activity?.classList.toggle("off", !streamOn);
+  activity?.classList.toggle("left", streamSide === "left");
+  activity?.classList.toggle("right", streamSide === "right");
+  activity?.toggleAttribute("hidden", !streamOn);
   stage.classList.toggle("comparing", compareOn);
   compareEl.hidden = !compareOn;
   if (compareOn) {
@@ -113,16 +129,27 @@ function addMessage(role, text, extra = "", target, sources) {
   if (role === "assistant" && extra !== "error") el.append(renderMd(text));
   else el.textContent = text;
   if (role === "assistant" && sources?.length) {
-    const cite = document.createElement("p");
+    const cite = document.createElement("div");
     cite.className = "sources";
-    cite.textContent =
-      "Source: " +
-      sources
-        .map((s) => {
-          const when = (s.savedAt || "").slice(0, 10);
-          return `${s.content} (${when}${s.kind ? ", " + s.kind : ""})`;
-        })
-        .join(" · ");
+    for (const s of sources) {
+      const p = document.createElement("p");
+      p.textContent = s.line || `Remembered from ${(s.savedAt || "").slice(0, 10)}`;
+      cite.append(p);
+    }
+    const details = document.createElement("details");
+    const sum = document.createElement("summary");
+    sum.textContent = "Details";
+    details.append(sum);
+    const tech = document.createElement("p");
+    tech.className = "tech";
+    tech.textContent = sources
+      .map((s) => {
+        const d = s.details || s;
+        return `${d.kind || "fact"} · ${d.savedAt || ""} · ${d.id || ""}`;
+      })
+      .join("\n");
+    details.append(tech);
+    cite.append(details);
     el.append(cite);
   }
   wrap.append(el);
@@ -153,11 +180,9 @@ function fillRecall(el, hits) {
     "<h3>Retrieved for last answer</h3><ol>" +
     hits
       .map((hit) => {
-        const score = hit.score?.total ?? hit.score ?? 0;
-        const text = hit.memory?.content ?? hit.content ?? "";
-        const when = (hit.source?.savedAt || hit.memory?.createdAt || "").toString().slice(0, 10);
-        const expired = hit.expired ? " · expired" : "";
-        return `<li>${escapeHtml(text)} <em>(${when}${expired} · ${Number(score).toFixed(2)})</em></li>`;
+        const line = hit.source?.line || hit.memory?.content || hit.content || "";
+        const expired = hit.expired ? " · not sure if still true" : "";
+        return `<li>${escapeHtml(line)}${expired}</li>`;
       })
       .join("") +
     "</ol>";
@@ -271,10 +296,10 @@ async function chatOnce(message, memoryEnabled, lane, target) {
     setTyping(false, target);
     if (!res.ok) throw new Error(data.error || "Chat failed");
     const sources = (data.recalled || [])
-      .map((hit) => hit.source || hit.memory)
-      .filter((row) => row && (row.content || row.id));
+      .map((hit) => hit.source)
+      .filter((row) => row && row.line);
     addMessage("assistant", data.reply, "", target, data.memoryEnabled && sources.length ? sources : []);
-    if (data.deletion) playForgetStream(data.deletion);
+    feedActivity(data.activity);
     if (data.chatId && lane === "main") {
       chatId = data.chatId;
       if (data.chats) chats = data.chats;
@@ -369,33 +394,54 @@ form.addEventListener("submit", async (e) => {
   }
 });
 
-function playForgetStream(deletion) {
-  const host = document.getElementById("forgetStream");
-  if (!host || !deletion) return;
-  const stores = deletion.stores || [];
-  const lines = [
-    `locating ${deletion.query ? "“" + deletion.query + "”" : "selected memories"}`,
-    ...stores.map(
-      (s) =>
-        `${s.cleared ? "cleared" : "failed"} ${s.name}: ${s.entries} ${s.entries === 1 ? "entry" : "entries"}${s.note ? " — " + s.note : ""}`,
-    ),
-    deletion.removed
-      ? `confirmed: removed ${deletion.removed}`
-      : "confirmed: nothing matched",
-  ];
-  host.hidden = false;
-  host.innerHTML = "";
+function activityLine(event) {
+  if (!event || !event.type) return "";
+  switch (event.type) {
+    case "fact.extracted":
+      return `extract: ${event.kind} ×${event.count}`;
+    case "memory.saved":
+      return `save: ${event.kind}`;
+    case "memory.updated":
+      return `update: ${event.kind}`;
+    case "memory.searched":
+      return `search: retrieved ${event.retrieved}`;
+    case "knowledge.registered":
+      return `register: ${event.kind}`;
+    case "lesson.recorded":
+      return "lesson: recorded";
+    case "delete.locate":
+      return `delete: locate ${event.scope} matched ${event.matched}`;
+    case "delete.store":
+      return `store.${event.store}: ${event.cleared ? "removed" : "failed"} ${event.entries}`;
+    case "delete.confirm":
+      return event.leftover
+        ? `confirm: leftover after removing ${event.removed}`
+        : `confirm: removed ${event.removed}`;
+    default:
+      return event.type;
+  }
+}
+
+function feedActivity(events) {
+  const host = document.getElementById("activity");
+  const log = document.getElementById("activityLog");
+  const idle = host?.querySelector(".activity-idle");
+  if (!host || !log || !streamOn) return;
+  const lines = (events || []).map(activityLine).filter(Boolean);
+  if (!lines.length) return;
+  idle.hidden = true;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   lines.forEach((line, i) => {
     const p = document.createElement("p");
     p.textContent = line;
-    p.style.animationDelay = `${i * 140}ms`;
-    host.append(p);
+    if (!reduce) p.style.animationDelay = `${i * 220}ms`;
+    log.append(p);
   });
-  clearTimeout(playForgetStream._t);
-  playForgetStream._t = setTimeout(() => {
-    host.hidden = true;
-    host.innerHTML = "";
-  }, 4200);
+  while (log.children.length > 24) log.firstChild.remove();
+  clearTimeout(feedActivity._t);
+  feedActivity._t = setTimeout(() => {
+    if (idle) idle.hidden = false;
+  }, 8000);
 }
 
 async function loadLibrary() {
@@ -416,7 +462,7 @@ async function loadLibrary() {
         credentials: "include",
       });
       const body = await gone.json();
-      playForgetStream(body.deletion);
+      feedActivity(body.activity);
       await loadLibrary();
     });
     li.append(del);
@@ -424,6 +470,30 @@ async function loadLibrary() {
   }
   if (!data.memories?.length) {
     list.innerHTML = "<li class='empty-lib'>No stored facts yet.</li>";
+  }
+  const lessons = document.getElementById("lessonList");
+  if (lessons) {
+    lessons.innerHTML = "";
+    const rows = data.lessons || [];
+    for (const row of rows) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${escapeHtml(row.content)} <em>${String(row.createdAt || "").slice(0, 10)}</em></span>`;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "Delete";
+      del.addEventListener("click", async () => {
+        const gone = await fetch("/api/memories?id=" + encodeURIComponent(row.id), {
+          method: "DELETE",
+          credentials: "include",
+        });
+        const body = await gone.json();
+        feedActivity(body.activity);
+        await loadLibrary();
+      });
+      li.append(del);
+      lessons.append(li);
+    }
+    if (!rows.length) lessons.innerHTML = "<li class='empty-lib'>No lessons yet.</li>";
   }
 }
 
@@ -443,8 +513,20 @@ document.getElementById("libraryBtn").addEventListener("click", async () => {
 document.getElementById("clearAllMem").addEventListener("click", async () => {
   const gone = await fetch("/api/memories", { method: "DELETE", credentials: "include" });
   const body = await gone.json();
-  playForgetStream(body.deletion);
+  feedActivity(body.activity);
   await loadLibrary();
+});
+
+document.getElementById("streamToggle")?.addEventListener("click", () => {
+  streamOn = !streamOn;
+  persist();
+  syncToggles();
+});
+
+document.getElementById("streamSide")?.addEventListener("click", () => {
+  streamSide = streamSide === "left" ? "right" : "left";
+  persist();
+  syncToggles();
 });
 
 document.getElementById("newChat").addEventListener("click", () => resetChat());

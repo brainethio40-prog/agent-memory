@@ -8,16 +8,22 @@ import { fileURLToPath } from "node:url";
 import {
   createMahder,
   durationHint,
+  isLesson,
+  isWipeAll,
   looksLikeForget,
   looksLikeForgetTheForget,
   looksLikeMemoryMeta,
+  looksLikeModelUnlearn,
   MockEmbeddings,
   OpenAICompatibleEmbeddings,
   OpenAICompatibleLLM,
+  shouldAskExpiry,
   SqliteStorage,
+  uncertaintyLine,
   type DeleteResult,
   type EmbeddingAdapter,
   type Memory,
+  type MemoryEvent,
   type MemoryRecord,
   type SearchResult,
 } from "../src/index.js";
@@ -60,7 +66,17 @@ const embeddings = makeEmbeddings();
 const memory: Memory = createMahder({ llm, embeddings, storage });
 
 const sessions = new Map<string, Array<{ role: "user" | "assistant"; content: string }>>();
-const sessionMeta = new Map<string, { askedExpiry: string[] }>();
+const sessionMeta = new Map<string, { askedExpiry: string[]; pendingWipe: boolean }>();
+
+async function withActivity<T>(fn: () => Promise<T>): Promise<{ value: T; activity: MemoryEvent[] }> {
+  const activity: MemoryEvent[] = [];
+  const stop = memory.on((event) => activity.push(event));
+  try {
+    return { value: await fn(), activity };
+  } finally {
+    stop();
+  }
+}
 
 function isDeepSeek(): boolean {
   return /deepseek\.com/i.test(providers.baseUrl);
@@ -158,12 +174,16 @@ function publicHit(hit: SearchResult) {
   return {
     memory: publicRecord(hit.memory),
     expired: hit.expired,
-    source: hit.source,
-    score: {
-      total: hit.score.total,
-      similarity: hit.score.similarity,
-      recency: hit.score.recency,
-      importance: hit.score.importance,
+    uncertainty: hit.expired ? uncertaintyLine(hit.memory) : null,
+    source: {
+      line: hit.source.line,
+      savedAt: hit.source.savedAt,
+      kind: hit.source.kind,
+      details: {
+        id: hit.source.id,
+        kind: hit.source.kind,
+        savedAt: hit.source.savedAt,
+      },
     },
   };
 }
@@ -190,7 +210,14 @@ function statusBody() {
 
 async function listMemories(userId: string) {
   const all = await storage.listByUser(userId);
-  return all.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).map(publicRecord);
+  return all
+    .filter((record) => !isLesson(record))
+    .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+    .map(publicRecord);
+}
+
+async function listLessons(userId: string) {
+  return (await memory.listLessons(userId)).map(publicRecord);
 }
 
 async function handleChat(
@@ -208,163 +235,215 @@ async function handleChat(
   const history = persistChat && chatId
     ? chats.history(userId, chatId)
     : (sessions.get(sessionKey) ?? []);
+  const meta = sessionMeta.get(sessionKey) ?? { askedExpiry: [], pendingWipe: false };
+
+  async function finish(
+    reply: string,
+    extra: Record<string, unknown>,
+    persist = true,
+  ) {
+    if (persist && persistChat && chatId) chats.append(userId, chatId, message, reply);
+    else if (persist) {
+      history.push({ role: "user", content: message }, { role: "assistant", content: reply });
+      sessions.set(sessionKey, history.slice(-40));
+    }
+    sessionMeta.set(sessionKey, meta);
+    return {
+      reply,
+      chatId,
+      chats: persistChat ? chats.list(userId) : [],
+      memoryEnabled: true,
+      recalled: [],
+      saved: [],
+      memories: await listMemories(userId),
+      lessons: await listLessons(userId),
+      activity: extra.activity ?? [],
+      ...extra,
+    };
+  }
+
   if (options.memoryEnabled && looksLikeForgetTheForget(message)) {
     const kept = history.filter(
       (row) => !looksLikeForget(row.content) && !looksLikeMemoryMeta(row.content),
     );
     sessions.set(sessionKey, kept);
     const reply = "Okay. I will not bring that up.";
-    if (persistChat && chatId) chats.append(userId, chatId, message, reply);
-    return {
-      reply,
-      chatId,
-      chats: chats.list(userId),
-      memoryEnabled: true,
-      forgot: true,
-      deletion: null,
-      recalled: [],
-      saved: [],
-      memories: await listMemories(userId),
-    };
+    return finish(reply, { forgot: true, deletion: null });
   }
-  if (options.memoryEnabled && looksLikeForget(message)) {
-    const deletion = await memory.forget({ userId, utterance: message });
+
+  if (
+    options.memoryEnabled &&
+    meta.pendingWipe &&
+    /^(yes|y|confirm|ok|okay|do it)\b/i.test(message.trim())
+  ) {
+    meta.pendingWipe = false;
+    const { value: deletion, activity } = await withActivity(() =>
+      memory.forget({
+        userId,
+        utterance: "erase the information i gave you from your memory",
+        confirm: true,
+      }),
+    );
     const names = deletion.contents.length
       ? deletion.contents.map((row) => `“${row}”`).join("; ")
       : "nothing matching";
     const reply = deletion.removed
-      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}.`
+      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}.`
       : "Okay. There was nothing left in the vault to remove.";
-    if (persistChat && chatId) {
-      chats.append(userId, chatId, message, reply);
-    } else {
-      history.push({ role: "user", content: message }, { role: "assistant", content: reply });
-      sessions.set(sessionKey, history.slice(-40));
+    return finish(reply, { forgot: true, deletion, activity });
+  }
+
+  if (options.memoryEnabled && meta.pendingWipe && /^(no|cancel|stop|don't)\b/i.test(message.trim())) {
+    meta.pendingWipe = false;
+    return finish("Okay. I left the vault as it is.", { forgot: false, deletion: null });
+  }
+
+  if (options.memoryEnabled && looksLikeModelUnlearn(message) && !looksLikeForget(message)) {
+    const reply =
+      "I can only delete facts stored in this harness. I cannot change the base model's training or core knowledge.";
+    return finish(reply, { forgot: false, deletion: { refused: "model-training" } });
+  }
+
+  if (options.memoryEnabled && looksLikeForget(message)) {
+    if (isWipeAll(message)) {
+      meta.pendingWipe = true;
+      const reply =
+        "This will remove every stored personal fact in the vault (not lessons, and not the base model). Reply yes to confirm.";
+      return finish(reply, { forgot: false, needsConfirm: true, deletion: null });
     }
-    return {
-      reply,
-      chatId,
-      chats: persistChat ? chats.list(userId) : [],
-      memoryEnabled: true,
-      forgot: true,
-      deletion,
-      recalled: [],
-      saved: [],
-      memories: await listMemories(userId),
-    };
+    const { value: deletion, activity } = await withActivity(() =>
+      memory.forget({ userId, utterance: message }),
+    );
+    const names = deletion.contents.length
+      ? deletion.contents.map((row) => `“${row}”`).join("; ")
+      : "nothing matching";
+    const reply = deletion.removed
+      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}.`
+      : "Okay. There was nothing matching that in the vault.";
+    return finish(reply, { forgot: true, deletion, activity });
   }
 
-  if (options.memoryEnabled && looksLikeCorrection(message)) {
-    await memory.noteLesson({
-      userId,
-      step: "user correction",
-      cause: "the previous approach the user rejected",
-      fix: message.slice(0, 240),
-      context: message,
-    });
-  }
+  const { value: turn, activity } = await withActivity(async () => {
+    if (options.memoryEnabled && looksLikeCorrection(message)) {
+      await memory.noteLesson({
+        userId,
+        step: "user correction",
+        cause: "the previous approach the user rejected",
+        fix: message.slice(0, 240),
+        context: message,
+      });
+    }
 
-  const greeting = /^(hi|hello|hey|yo|sup|good (morning|afternoon|evening))\b[.!?]*$/i.test(
-    message.trim(),
-  );
-  const rawRecalled =
-    options.memoryEnabled && !greeting
-      ? await memory.search({ userId, query: message, limit: 6 })
+    const greeting = /^(hi|hello|hey|yo|sup|good (morning|afternoon|evening))\b[.!?]*$/i.test(
+      message.trim(),
+    );
+    const casual = !/\?/.test(message) && message.split(/\s+/).length < 18;
+    const rawRecalled =
+      options.memoryEnabled && !greeting
+        ? await memory.search({ userId, query: message, limit: 6 })
+        : [];
+    const recalled = rawRecalled.filter((hit) => !looksLikeMemoryMeta(hit.memory.content));
+    const lessons = looksLikeCorrection(message)
+      ? await memory.search({ userId, query: message, limit: 3, kind: "lesson" })
       : [];
-  const recalled = rawRecalled.filter((hit) => !looksLikeMemoryMeta(hit.memory.content));
-  const meta = sessionMeta.get(sessionKey) ?? { askedExpiry: [] };
-  const memoryBlock =
-    recalled.length === 0
-      ? "No relevant long-term memories for this turn. Answer with your own knowledge."
-      : recalled
-          .map((hit, i) => {
-            const saved = hit.source.savedAt;
-            const exp = hit.expired ? " EXPIRED" : "";
-            const hint = durationHint(hit.memory);
-            return `${i + 1}. [${hit.memory.id} saved ${saved}${exp}${hint ? ` duration ${hint}` : ""}] ${hit.memory.content}`;
-          })
-          .join("\n");
+    const memoryBlock =
+      recalled.length === 0
+        ? "No relevant long-term memories for this turn. Answer with your own knowledge."
+        : recalled
+            .map((hit, i) => {
+              const hint = durationHint(hit.memory);
+              const body = hit.expired ? uncertaintyLine(hit.memory) : hit.memory.content;
+              return `${i + 1}. ${hit.expired ? "EXPIRED. " : ""}${body}${hint ? ` (${hint})` : ""}`;
+            })
+            .join("\n");
 
-  const transcript = [...history.slice(-12), { role: "user" as const, content: message }]
-    .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
-    .join("\n");
+    const transcript = [...history.slice(-12), { role: "user" as const, content: message }]
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+      .join("\n");
 
-  const early = history.length < 4;
-  const asked = new Set(meta.askedExpiry);
-  const pendingExpiry = recalled.filter(
-    (hit) =>
-      !hit.expired &&
-      hit.memory.metadata.kind === "temporary" &&
-      !hit.memory.metadata.expiresAt &&
-      !asked.has(hit.memory.id),
-  );
-  const mayAsk = early && pendingExpiry.length > 0;
-  const now = new Date();
-  const clock = now.toLocaleString("en-US", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  });
+    const early = history.length < 4;
+    const pendingExpiry = recalled.filter((hit) => shouldAskExpiry(hit.memory));
+    const mayAsk = early && pendingExpiry.length > 0;
+    const now = new Date();
+    const clock = now.toLocaleString("en-US", {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    });
+    const repeatLesson = lessons[0]?.memory.metadata.repeatOf
+      ? "This looks like a repeat of an earlier lesson. Apply the stored fix."
+      : lessons[0]
+        ? `Earlier lesson: I should not have ${String(lessons[0].memory.metadata.cause ?? "")}. Fix: ${String(lessons[0].memory.metadata.fix ?? "")}.`
+        : "";
 
-  const system = options.memoryEnabled
-    ? `You are Mahder (ማህደር), a capable assistant. Stored memories are extra context, not a cage.
+    const system = options.memoryEnabled
+      ? `You are Mahder (ማህደር), a capable assistant. Stored memories are extra context, not a cage.
 Current date and time: ${clock}
 - For personal details (name, city, preferences), use recalled facts if they exist. If they do not, say you do not have that stored — one short line, then still help with anything else. Do not mention that the user asked you to delete things unless they ask how forgetting works.
 - For general questions (today's date, language, ideas, how-to), answer with your own knowledge. Empty memory does not mean you cannot answer.
 - Never refuse a normal question because the user asked you to forget personal facts.
 - Do not dump a list of memories on a greeting. Greet briefly.
-- If a recalled fact is marked EXPIRED, be uncertain about that fact only.
-- Do not invent personal facts the user did not tell you. Never mention scores.
+- If a recalled fact is marked EXPIRED, answer with honest uncertainty about that fact only.
+- Do not invent personal facts the user did not tell you. Never mention scores, ids, or similarity.
+${casual ? "- The user did not ask a question. If one stored fact is clearly relevant, mention it once (push). Do not dump a list." : "- Answer the question. You may pull stored facts that match it."}
 ${mayAsk ? `You may ask once when this temporary state ends: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions."}
+${repeatLesson}
 Be concise. You are Mahder, not any other assistant brand.
 
 Recalled facts:
 ${memoryBlock}`
-    : `You are a helpful assistant with no long-term memory of past chats.
+      : `You are a helpful assistant with no long-term memory of past chats.
 Current date and time: ${clock}
 Answer general questions with your own knowledge. Do not invent personal facts about this user.
 Be concise. You are Mahder, not any other assistant brand.`;
 
-  const reply = await llm.complete({
-    system,
-    prompt: transcript,
+    const reply = await llm.complete({
+      system,
+      prompt: transcript,
+    });
+
+    if (mayAsk && pendingExpiry[0]) {
+      meta.askedExpiry.push(pendingExpiry[0].memory.id);
+      await memory.markAskedExpiry(pendingExpiry[0].memory.id);
+    }
+
+    const persist =
+      options.memoryEnabled &&
+      !looksLikeForget(message) &&
+      !looksLikeMemoryMeta(message) &&
+      !looksLikeMemoryMeta(reply);
+    const saved = persist
+      ? await memory.add({
+          userId,
+          content: `User: ${message}\nAssistant: ${reply}`,
+        })
+      : [];
+
+    return { reply, recalled, saved };
   });
 
   if (persistChat && chatId) {
-    chats.append(userId, chatId, message, reply);
+    chats.append(userId, chatId, message, turn.reply);
   } else {
-    history.push({ role: "user", content: message }, { role: "assistant", content: reply });
+    history.push({ role: "user", content: message }, { role: "assistant", content: turn.reply });
     sessions.set(sessionKey, history.slice(-40));
   }
-  if (mayAsk && pendingExpiry[0]) {
-    meta.askedExpiry.push(pendingExpiry[0].memory.id);
-    sessionMeta.set(sessionKey, meta);
-  }
-
-  const persist =
-    options.memoryEnabled &&
-    !looksLikeForget(message) &&
-    !looksLikeMemoryMeta(message) &&
-    !looksLikeMemoryMeta(reply);
-  const saved = persist
-    ? await memory.add({
-        userId,
-        content: `User: ${message}\nAssistant: ${reply}`,
-      })
-    : [];
+  sessionMeta.set(sessionKey, meta);
 
   return {
-    reply,
+    reply: turn.reply,
     chatId,
     chats: persistChat ? chats.list(userId) : [],
     memoryEnabled: options.memoryEnabled,
-    recalled: recalled.map(publicHit),
-    saved: saved.map(publicRecord),
+    recalled: turn.recalled.map(publicHit),
+    saved: turn.saved.map(publicRecord),
     memories: options.memoryEnabled ? await listMemories(userId) : [],
+    lessons: options.memoryEnabled ? await listLessons(userId) : [],
+    activity,
   };
 }
 
@@ -438,7 +517,7 @@ const server = createServer(async (req, res) => {
         json(res, 401, { error: "Sign in required" });
         return;
       }
-      json(res, 200, { memories: await listMemories(me.id) });
+      json(res, 200, { memories: await listMemories(me.id), lessons: await listLessons(me.id) });
       return;
     }
 
@@ -450,15 +529,33 @@ const server = createServer(async (req, res) => {
       }
       const id = url.searchParams.get("id");
       if (id) {
-        const deletion: DeleteResult = await memory.delete({ id });
-        json(res, 200, { deletion, memories: await listMemories(me.id) });
+        const { value: deletion, activity } = await withActivity(async () => {
+          const deletion: DeleteResult = await memory.delete({ id });
+          return deletion;
+        });
+        json(res, 200, {
+          deletion,
+          activity,
+          memories: await listMemories(me.id),
+          lessons: await listLessons(me.id),
+        });
         return;
       }
-      const deletion = await memory.delete({ userId: me.id });
+      const { value: deletion, activity } = await withActivity(() => memory.delete({ userId: me.id }));
       for (const key of [...sessions.keys()]) {
         if (key === me.id || key.startsWith(`${me.id}:`)) sessions.delete(key);
       }
-      json(res, 200, { deletion, memories: [] });
+      json(res, 200, { deletion, activity, memories: [], lessons: await listLessons(me.id) });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/lessons") {
+      const me = auth.userFromRequest(req);
+      if (!me) {
+        json(res, 401, { error: "Sign in required" });
+        return;
+      }
+      json(res, 200, { lessons: await listLessons(me.id) });
       return;
     }
 

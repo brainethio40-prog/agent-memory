@@ -14,7 +14,7 @@ const memory = createMahder();
 await memory.add({ userId: "u1", content: "User: I just moved to Berlin." });
 const hits = await memory.search({ userId: "u1", query: "Where does the user live?" });
 console.log(hits[0]?.memory.content);
-console.log(hits[0]?.source.savedAt);
+console.log(hits[0]?.source.line);
 ```
 
 `createMemory` is still exported as an alias of `createMahder`.
@@ -41,11 +41,12 @@ mahder forget --user u1 "forget what I told you about Addis"
 ## What it does
 
 - **Remember.** `add()` sends conversation text to an LLM, stores the extracted facts, and embeds them.
-- **Recall.** `search()` ranks memories by semantic similarity, recency, and importance, and returns a `source` (id, saved time, kind).
+- **Recall.** `search()` ranks memories by semantic similarity, recency, and importance, and returns a `source` with a human `line` plus technical details (`id`, saved time, kind).
 - **History.** If a new fact updates an old one, the earlier wording is kept in `metadata.history` and merged into the text (`was in Addis Ababa; later moved to Bahir Dar`).
 - **Time.** Temporary facts can carry `expiresAt` / `durationHint`. After that time, `search()` sets `expired: true` so the agent can answer with uncertainty.
-- **Lessons.** `noteLesson({ step, cause, fix })` stores a reflective correction in the same vault.
-- **Forget.** `delete()` and `forget()` remove rows from the primary store **and** the inline embedding on that row. They return a `DeleteResult` listing stores touched and how many entries were removed. There is no separate vector index or library log of deleted facts.
+- **Lessons.** `noteLesson({ step, cause, fix })` stores a reflective correction separately from user facts. `search()` skips lessons unless you pass `kind: "lesson"`. Wiping facts does not delete lessons.
+- **Forget.** `delete()` and `forget()` remove rows from the primary store **and** the inline embedding on that row. They return a `DeleteResult` with `deletedAt`, per-store counts, and `leftover` if something could not be removed. Wipe-all needs `confirm: true`. This never changes model training.
+- **Activity.** Subscribe with `onEvent` or `memory.on()` for a typed event stream (extract, save, search, lesson, delete). Payloads are labels and counts, not fact text.
 
 ## On / off comparison
 
@@ -86,10 +87,24 @@ const result = await memory.forget({
   userId: "u1",
   utterance: "forget what I told you about Bahir Dar",
 });
-// result.removed, result.ids, result.stores[]
+// result.removed, result.stores[], result.deletedAt, result.leftover
+```
+
+Wipe-all waits for confirmation:
+
+```ts
+await memory.forget({ userId: "u1", utterance: "forget everything", confirm: true });
 ```
 
 This only deletes harness memory. It cannot change model weights or training data.
+
+## Sources
+
+Every `search()` hit includes `source.line` for UIs (`Remembered from 12 May: lives in Berlin`) and ids/timestamps for a collapsed details view.
+
+## Real deletion
+
+After `delete()` / `forget()`, `get(id)` and `search()` miss the record. Embeddings live on the same row, so they go with it. `cache` and `logs` report 0 entries because this package does not keep those stores.
 
 ## Environment
 
@@ -99,9 +114,9 @@ Copy `.env.example` to `.env` and fill in the keys you use. Never commit real ke
 
 **https://playground.hisabselet.com**
 
-Sign in with email or Google. Each account keeps its own memories. Library lists facts with a real delete control. Saying “forget what I told you about X” runs the same delete path. The quiet text stream at the bottom of the playground is driven by `DeleteResult`, not a fake loop.
+Sign in with email or Google. Each account keeps its own memories. Library lists facts and lessons with a real delete control. Saying “forget what I told you about X” runs the same delete path. “Forget everything” asks for confirmation first. The quiet activity stream is driven by library events, not a fake loop.
 
-Example chips on the empty screen: **push** (tell a fact), **pull** (ask from memory).
+Example chips: **push** (tell a fact, or chat so memory can surface), **pull** (ask from memory).
 
 ## Playground (local)
 

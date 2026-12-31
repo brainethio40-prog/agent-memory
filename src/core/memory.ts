@@ -7,13 +7,13 @@ import { applyDecay } from "./decay.js";
 import { deletionReceipt } from "./delete-result.js";
 import { emitDeletion, factKinds, MemoryEventBus, nowIso } from "./events.js";
 import { extractFacts } from "./extract.js";
-import { classifyForget } from "./forget.js";
+import { classifyForget, looksLikeForget, looksLikeModelUnlearn } from "./forget.js";
+import { toAnswerSource } from "./source.js";
 import { mergeRankWeights, scoreMemory } from "./rank.js";
 import { reconcileFact } from "./reconcile.js";
-import { factKind, isExpired } from "./time.js";
+import { factKind, isExpired, isLesson } from "./time.js";
 import type {
   AddInput,
-  AnswerSource,
   DecayOptions,
   DeleteInput,
   DeleteResult,
@@ -47,21 +47,12 @@ function requireAdapter<T>(value: T | undefined, message: string): T {
   return value;
 }
 
-function toSource(record: MemoryRecord): AnswerSource {
-  return {
-    id: record.id,
-    content: record.content,
-    savedAt: record.createdAt.toISOString(),
-    kind: factKind(record),
-  };
-}
-
 function toHit(record: MemoryRecord, score: SearchResult["score"], now: Date): SearchResult {
   return {
     memory: record,
     score,
     expired: isExpired(record, now),
-    source: toSource(record),
+    source: toAnswerSource(record),
   };
 }
 
@@ -154,6 +145,13 @@ export class Memory {
   /** Record a reflective lesson after a mistake. Same store as other facts. */
   async noteLesson(input: LessonInput): Promise<MemoryRecord> {
     await this.ensureReady();
+    const prior = await this.search({
+      userId: input.userId,
+      query: `${input.cause} ${input.fix}`,
+      limit: 3,
+      kind: "lesson",
+    });
+    const repeatOf = prior[0] && prior[0].score.similarity >= 0.45 ? prior[0].memory.id : undefined;
     const content = `Lesson: at step "${input.step}", I should not have ${input.cause}. Fix: ${input.fix}.`;
     const [embedding] = await this.embeddings.embed([content]);
     const record = await this.storeFact(
@@ -166,6 +164,7 @@ export class Memory {
           cause: input.cause,
           fix: input.fix,
           context: input.context ?? "",
+          ...(repeatOf ? { repeatOf } : {}),
         },
       },
       {
@@ -202,7 +201,14 @@ export class Memory {
     );
 
     const now = new Date();
-    const ranked = candidates
+    const kind = input.kind ?? "fact";
+    const scoped = candidates.filter(({ record }) => {
+      const lesson = isLesson(record);
+      if (kind === "lesson") return lesson;
+      if (kind === "any") return true;
+      return !lesson;
+    });
+    const ranked = scoped
       .map(({ record, similarity }) =>
         toHit(record, scoreMemory(record, similarity, this.rankWeights, now), now),
       )
@@ -258,9 +264,7 @@ export class Memory {
     }
 
     if (input.userId) {
-      const existing = await this.storage.listByUser(input.userId);
-      await this.storage.deleteByUser(input.userId);
-      const result = deletionReceipt(existing);
+      const result = await this.deleteUserFacts(input.userId);
       emitDeletion(this.events, result, {
         type: "delete.locate",
         at: nowIso(),
@@ -278,6 +282,21 @@ export class Memory {
    */
   async forget(input: ForgetInput): Promise<DeleteResult> {
     await this.ensureReady();
+    if (looksLikeModelUnlearn(input.utterance) && !looksLikeForget(input.utterance)) {
+      const result = {
+        ...deletionReceipt([]),
+        refused:
+          "Harness memory only. This cannot change the base model's training or core knowledge.",
+      };
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: 0,
+        scope: "semantic",
+      });
+      return result;
+    }
+
     const decision = await classifyForget(this.llm, input.utterance);
     if (!decision.forget) {
       const result = deletionReceipt([]);
@@ -290,9 +309,17 @@ export class Memory {
       return result;
     }
     if (decision.query === "*") {
-      const existing = await this.storage.listByUser(input.userId);
-      await this.storage.deleteByUser(input.userId);
-      const result = { ...deletionReceipt(existing), query: "*" };
+      if (input.confirm !== true) {
+        const result = { ...deletionReceipt([]), query: "*", needsConfirm: true };
+        emitDeletion(this.events, result, {
+          type: "delete.locate",
+          at: nowIso(),
+          matched: 0,
+          scope: "wipe",
+        });
+        return result;
+      }
+      const result = { ...(await this.deleteUserFacts(input.userId)), query: "*" };
       emitDeletion(this.events, result, {
         type: "delete.locate",
         at: nowIso(),
@@ -312,6 +339,30 @@ export class Memory {
 
   async close(): Promise<void> {
     await this.storage.close?.();
+  }
+
+  async listLessons(userId: string): Promise<MemoryRecord[]> {
+    await this.ensureReady();
+    return (await this.storage.listByUser(userId)).filter(isLesson);
+  }
+
+  async markAskedExpiry(id: string): Promise<void> {
+    await this.ensureReady();
+    const existing = await this.storage.get(id);
+    if (!existing) {
+      return;
+    }
+    await this.storage.update(id, {
+      metadata: { ...existing.metadata, askedExpiry: true },
+    });
+  }
+
+  private async deleteUserFacts(userId: string): Promise<DeleteResult> {
+    const facts = (await this.storage.listByUser(userId)).filter((record) => !isLesson(record));
+    for (const record of facts) {
+      await this.storage.delete(record.id);
+    }
+    return deletionReceipt(facts);
   }
 
   private async deleteMatching(userId: string, query: string): Promise<DeleteResult> {
