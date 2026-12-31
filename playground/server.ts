@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
   createMahder,
   durationHint,
+  activeForgottenTokens,
   forgottenTokens,
   isLesson,
   isWipeAll,
@@ -20,6 +21,7 @@ import {
   looksLikeModelUnlearn,
   looksLikeVaultQuestion,
   redactForgotten,
+  stripForgottenMarkers,
   MockEmbeddings,
   OpenAICompatibleEmbeddings,
   OpenAICompatibleLLM,
@@ -78,6 +80,7 @@ type SessionMeta = {
   pendingForget: boolean;
   forgottenTokens: string[];
   lastIds: string[];
+  keepHistoryFrom: number;
 };
 
 const sessionMeta = new Map<string, SessionMeta>();
@@ -89,6 +92,7 @@ function emptyMeta(): SessionMeta {
     pendingForget: false,
     forgottenTokens: [],
     lastIds: [],
+    keepHistoryFrom: 0,
   };
 }
 
@@ -300,8 +304,15 @@ async function handleChat(
     if (deletion.removed > 0) {
       meta.pendingForget = false;
       meta.lastIds = [];
-      const kept = (await listMemories(userId)).map((row) => row.content);
-      meta.forgottenTokens = forgottenTokens(deletion.contents, kept);
+      const wipe = isWipeAll(utterance) && !exceptFromForget(utterance);
+      if (wipe) {
+        meta.forgottenTokens = [];
+        const n = persistChat && chatId ? chats.history(userId, chatId).length : history.length;
+        meta.keepHistoryFrom = n + 2;
+      } else {
+        const kept = (await listMemories(userId)).map((row) => row.content);
+        meta.forgottenTokens = forgottenTokens(deletion.contents, kept);
+      }
     } else {
       meta.pendingForget = true;
     }
@@ -314,12 +325,6 @@ async function handleChat(
       ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}${names ? `: ${names}${more}` : ""}.`
       : "I did not find a stored fact matching that topic. Other facts (name, home city) are still in the vault. Name the topic again if you want a different one gone.";
     return finish(reply, { forgot: Boolean(deletion.removed), deletion, activity });
-  }
-
-  if (options.memoryEnabled && looksLikeVaultQuestion(message) && !looksLikeForget(message)) {
-    const reply =
-      "Personal facts for this account live in the Mahder vault (SQLite) on the playground server. Open Library to see every stored row and delete one. A real forget removes that row and its embedding. I cannot change the base model's training.";
-    return finish(reply, { forgot: false, deletion: null });
   }
 
   if (options.memoryEnabled && looksLikeForgetTheForget(message)) {
@@ -345,12 +350,6 @@ async function handleChat(
     return finish("Okay. I left the vault as it is.", { forgot: false, deletion: null });
   }
 
-  if (options.memoryEnabled && looksLikeModelUnlearn(message) && !looksLikeForget(message)) {
-    const reply =
-      "I can only delete facts stored in this harness. I cannot change the base model's training or core knowledge.";
-    return finish(reply, { forgot: false, deletion: { refused: "model-training" } });
-  }
-
   if (options.memoryEnabled && looksLikeForget(message)) {
     if (exceptFromForget(message)) {
       return applyForget(message);
@@ -368,6 +367,18 @@ async function handleChat(
       return applyForget(message, true);
     }
     return applyForget(message);
+  }
+
+  if (options.memoryEnabled && looksLikeVaultQuestion(message)) {
+    const reply =
+      "Personal facts for this account live in the Mahder vault (SQLite) on the playground server. Open Library to see every stored row and delete one. A real forget removes that row and its embedding. I cannot change the base model's training.";
+    return finish(reply, { forgot: false, deletion: null });
+  }
+
+  if (options.memoryEnabled && looksLikeModelUnlearn(message)) {
+    const reply =
+      "I can only delete facts stored in this harness. I cannot change the base model's training or core knowledge.";
+    return finish(reply, { forgot: false, deletion: { refused: "model-training" } });
   }
 
   if (options.memoryEnabled && meta.pendingForget && looksLikeForgetClarification(message)) {
@@ -388,6 +399,17 @@ async function handleChat(
     const greeting = /^(hi|hello|hey|yo|sup|good (morning|afternoon|evening))\b[.!?]*$/i.test(
       message.trim(),
     );
+    const persistUser =
+      options.memoryEnabled &&
+      !greeting &&
+      !looksLikeForget(message) &&
+      !looksLikeMemoryMeta(message);
+    const saved = persistUser
+      ? await memory.add({
+          userId,
+          content: `User: ${message}`,
+        })
+      : [];
     const casual = !/\?/.test(message) && message.split(/\s+/).length < 18;
     const rawRecalled =
       options.memoryEnabled && !greeting
@@ -409,10 +431,16 @@ async function handleChat(
             .join("\n");
 
     const keptText = recalled.map((hit) => hit.memory.content).join(" ").toLowerCase();
-    const hideTokens = meta.forgottenTokens.filter((token) => !keptText.includes(token));
-    const transcript = [...history.slice(-12), { role: "user" as const, content: message }]
-      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${redactForgotten(m.content, hideTokens)}`)
-      .join("\n");
+    const hideTokens = activeForgottenTokens(meta.forgottenTokens, keptText, message);
+    meta.forgottenTokens = hideTokens;
+    const past = history.slice(Math.max(0, meta.keepHistoryFrom)).slice(-12);
+    const transcript = [
+      ...past.map(
+        (m) =>
+          `${m.role === "user" ? "User" : "Assistant"}: ${redactForgotten(m.content, hideTokens)}`,
+      ),
+      `User: ${message}`,
+    ].join("\n");
 
     const early = history.length < 4;
     const pendingExpiry = recalled.filter((hit) => shouldAskExpiry(hit.memory));
@@ -436,14 +464,14 @@ async function handleChat(
     const system = options.memoryEnabled
       ? `You are Mahder (ማህደር), a capable assistant. Stored memories are extra context, not a cage.
 Current date and time: ${clock}
-- For personal details (name, city, preferences), use recalled facts if they exist. If they do not, say you do not have that stored — one short line, then still help with anything else. Do not mention that the user asked you to delete things unless they ask how forgetting works.
+- For personal details (name, city, preferences), use Recalled facts and the latest user message. If they just told you a fact, acknowledge it. Do not say you have no stored name when they just stated it.
+- Never write the token [forgotten]. Never tell the user that only Library can delete — the harness already deletes when they say forget or delete.
 - For general questions (today's date, language, ideas, how-to), answer with your own knowledge. Empty memory does not mean you cannot answer.
 - Never refuse a normal question because the user asked you to forget personal facts.
 - Do not dump a list of memories on a greeting. Greet briefly.
 - If a recalled fact is marked EXPIRED, answer with honest uncertainty about that fact only.
 - Do not invent personal facts the user did not tell you. Never mention scores, ids, or similarity.
-- Never claim you deleted or will ignore a memory. Only the harness can delete. If Recalled facts still name a place or plan, that remaining fact is true — answer from it. Forgetting a move does not erase a job or shop location that is still listed below.
-- Personal facts live in the Mahder Library (SQLite vault). You can tell the user to open Library. Do not say you cannot see storage.
+- If Recalled facts still name a place or plan, that remaining fact is true — answer from it.
 ${casual ? "- The user did not ask a question. If one stored fact is clearly relevant, mention it once (push). Do not dump a list." : "- Answer the question. You may pull stored facts that match it."}
 ${mayAsk ? `You may ask once when this temporary state ends: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions."}
 ${repeatLesson}
@@ -456,27 +484,17 @@ Current date and time: ${clock}
 Answer general questions with your own knowledge. Do not invent personal facts about this user.
 Be concise. You are Mahder, not any other assistant brand.`;
 
-    const reply = await llm.complete({
-      system,
-      prompt: transcript,
-    });
+    const reply = stripForgottenMarkers(
+      await llm.complete({
+        system,
+        prompt: transcript,
+      }),
+    );
 
     if (mayAsk && pendingExpiry[0]) {
       meta.askedExpiry.push(pendingExpiry[0].memory.id);
       await memory.markAskedExpiry(pendingExpiry[0].memory.id);
     }
-
-    const persist =
-      options.memoryEnabled &&
-      !looksLikeForget(message) &&
-      !looksLikeMemoryMeta(message) &&
-      !looksLikeMemoryMeta(reply);
-    const saved = persist
-      ? await memory.add({
-          userId,
-          content: `User: ${message}\nAssistant: ${reply}`,
-        })
-      : [];
 
     return { reply, recalled, saved };
   });

@@ -8,6 +8,7 @@ import { SqliteStorage } from "../../src/adapters/storage/sqlite.js";
 import {
   exceptFromForget,
   factMatchesForgetTopic,
+  activeForgottenTokens,
   forgottenTokens,
   isWipeAll,
   looksLikeForget,
@@ -15,6 +16,7 @@ import {
   looksLikeForgetTheForget,
   looksLikeModelUnlearn,
   looksLikeVaultQuestion,
+  stripForgottenMarkers,
   topicFromForget,
 } from "../../src/core/forget.js";
 import { uncertaintyLine } from "../../src/core/time.js";
@@ -46,7 +48,15 @@ describe("forget intent", () => {
     expect(looksLikeForget("forget everything about me except my name")).toBe(true);
     expect(looksLikeForget("ok forget every information about me except my name")).toBe(true);
     expect(looksLikeForget("delete all my informations")).toBe(true);
+    expect(looksLikeForget("delete all")).toBe(true);
     expect(isWipeAll("delete all my informations")).toBe(true);
+    expect(isWipeAll("forget all my informations")).toBe(true);
+    expect(
+      activeForgottenTokens(["aymen", "egypt", "jordan"], "", "my name is aymen ahmedin in ethiopia"),
+    ).toEqual(["egypt", "jordan"]);
+    expect(stripForgottenMarkers("You told me your name is [forgotten] [forgotten]")).toBe(
+      "You told me your name is",
+    );
     expect(exceptFromForget("ok forget every information about me except my name")).toBe("name");
     expect(isWipeAll("forget everything about me except my name")).toBe(false);
     expect(exceptFromForget("forget everything about me except my name")).toBe("name");

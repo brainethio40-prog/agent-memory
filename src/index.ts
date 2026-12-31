@@ -1,5 +1,6 @@
 export { createMahder, createMemory, Memory } from "./core/memory.js";
 export {
+  activeForgottenTokens,
   exceptFromForget,
   factMatchesForgetTopic,
   forgottenTokens,
@@ -12,6 +13,7 @@ export {
   looksLikeModelUnlearn,
   looksLikeVaultQuestion,
   redactForgotten,
+  stripForgottenMarkers,
   topicFromForget,
 } from "./core/forget.js";
 export {

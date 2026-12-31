@@ -38,7 +38,7 @@ export function looksLikeForget(utterance: string): boolean {
   const hasAction = /\b(forget|delete|erase|remove|wipe|unlearn|clear)\b/i.test(utterance);
   const hasObject =
     /\b(informations?|info|memor(?:y|ies)|facts?|everything|them|those)\b/i.test(utterance) ||
-    /\bforget (every|all|about|it|this|that)\b/i.test(utterance) ||
+    /\b(forget|delete|erase|remove|wipe) (every|all|about|it|this|that)\b/i.test(utterance) ||
     /\bwhat i (told|gave) you\b/i.test(utterance) ||
     /\bkeep only (my )?name\b/i.test(utterance);
   return hasAction && hasObject;
@@ -164,6 +164,20 @@ export function redactForgotten(text: string, tokens: string[]): string {
     next = next.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[forgotten]");
   }
   return next;
+}
+
+/** Drop hide-tokens the user just restated, or that still exist in kept facts. */
+export function activeForgottenTokens(
+  tokens: string[],
+  keptText: string,
+  utterance: string,
+): string[] {
+  const live = `${keptText} ${utterance}`.toLowerCase();
+  return tokens.filter((token) => token.length >= 4 && !live.includes(token.toLowerCase()));
+}
+
+export function stripForgottenMarkers(text: string): string {
+  return text.replace(/\s*\[forgotten\]/gi, "").replace(/[ \t]{2,}/g, " ").trim();
 }
 
 export function isWipeAll(utterance: string): boolean {
