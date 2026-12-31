@@ -138,4 +138,63 @@ describe("Memory", () => {
     expect(written).toEqual([]);
     await memory.close();
   });
+
+  it("emits a typed activity stream without private fact text", async () => {
+    const events: Array<{ type: string }> = [];
+    const memory = setup();
+    const stop = memory.on((event) => events.push(event));
+
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    await memory.add({ userId: "u1", content: "User: I lives in Paris." });
+    await memory.add({ userId: "u1", content: "User: I just moved to Berlin." });
+    await memory.search({ userId: "u1", query: "lives in city", limit: 2 });
+    await memory.noteLesson({
+      userId: "u1",
+      step: "fourth request",
+      cause: "rewritten a working file",
+      fix: "diff the last good version first",
+    });
+    const [tea] = await memory.search({ userId: "u1", query: "tea", limit: 1 });
+    expect(tea).toBeDefined();
+    await memory.delete({ id: tea!.memory.id });
+
+    const types = events.map((event) => event.type);
+    expect(types).toEqual(
+      expect.arrayContaining([
+        "fact.extracted",
+        "memory.saved",
+        "knowledge.registered",
+        "memory.updated",
+        "memory.searched",
+        "lesson.recorded",
+        "delete.locate",
+        "delete.store",
+        "delete.confirm",
+      ]),
+    );
+
+    const dump = JSON.stringify(events);
+    expect(dump).not.toMatch(/tea|Paris|Berlin|rewritten|diff the last/i);
+
+    const before = events.length;
+    stop();
+    await memory.add({ userId: "u1", content: "User: I am a nurse." });
+    expect(events).toHaveLength(before);
+    await memory.close();
+  });
+
+  it("also delivers events through config.onEvent", async () => {
+    const seen: string[] = [];
+    const memory = createMahder({
+      llm: createScriptedLLM(),
+      embeddings: new MockEmbeddings(),
+      storage: new InMemoryStorage(),
+      autoDecay: false,
+      onEvent: (event) => seen.push(event.type),
+    });
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    expect(seen).toContain("fact.extracted");
+    expect(seen).toContain("memory.saved");
+    await memory.close();
+  });
 });

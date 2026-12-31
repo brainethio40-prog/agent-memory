@@ -5,6 +5,7 @@ import {
 } from "./defaults.js";
 import { applyDecay } from "./decay.js";
 import { deletionReceipt } from "./delete-result.js";
+import { emitDeletion, factKinds, MemoryEventBus, nowIso } from "./events.js";
 import { extractFacts } from "./extract.js";
 import { classifyForget } from "./forget.js";
 import { mergeRankWeights, scoreMemory } from "./rank.js";
@@ -22,6 +23,7 @@ import type {
   LessonInput,
   LLMAdapter,
   MemoryConfig,
+  MemoryEventListener,
   MemoryHistoryEntry,
   MemoryRecord,
   RankWeights,
@@ -74,6 +76,7 @@ export class Memory {
   private readonly rankWeights: RankWeights;
   private readonly extractFactsEnabled: boolean;
   private readonly autoDecay: boolean;
+  private readonly events: MemoryEventBus;
   private ready: Promise<void> | null = null;
 
   constructor(config: MemoryConfig = {}) {
@@ -90,6 +93,16 @@ export class Memory {
     this.rankWeights = mergeRankWeights(config.rankWeights);
     this.extractFactsEnabled = config.extractFacts ?? true;
     this.autoDecay = config.autoDecay ?? true;
+    this.events = new MemoryEventBus(config.onEvent);
+  }
+
+  /** Subscribe to the typed activity stream. Returns an unsubscribe function. */
+  on(listener: MemoryEventListener): () => void {
+    return this.events.on(listener);
+  }
+
+  off(listener: MemoryEventListener): void {
+    this.events.off(listener);
   }
 
   /** Extract facts from conversation text and store or update them. */
@@ -110,6 +123,15 @@ export class Memory {
 
     if (facts.length === 0) {
       return [];
+    }
+
+    for (const fact of facts) {
+      this.events.emit({
+        type: "fact.extracted",
+        at: nowIso(),
+        kind: fact.kind,
+        count: 1,
+      });
     }
 
     const embeddings = await this.embeddings.embed(facts.map((fact) => fact.content));
@@ -134,7 +156,7 @@ export class Memory {
     await this.ensureReady();
     const content = `Lesson: at step "${input.step}", I should not have ${input.cause}. Fix: ${input.fix}.`;
     const [embedding] = await this.embeddings.embed([content]);
-    return this.storeFact(
+    const record = await this.storeFact(
       {
         userId: input.userId,
         content,
@@ -155,6 +177,8 @@ export class Memory {
       },
       embedding ?? [],
     );
+    this.events.emit({ type: "lesson.recorded", at: nowIso(), id: record.id });
+    return record;
   }
 
   /** Return the most relevant memories for a query. */
@@ -191,6 +215,13 @@ export class Memory {
       hit.memory.lastAccessedAt = lastAccessedAt;
     }
 
+    this.events.emit({
+      type: "memory.searched",
+      at: nowIso(now),
+      retrieved: ranked.length,
+      kinds: factKinds(ranked.map((hit) => factKind(hit.memory))),
+    });
+
     return ranked;
   }
 
@@ -204,7 +235,14 @@ export class Memory {
     if (input.id) {
       const existing = await this.storage.get(input.id);
       const removed = await this.storage.delete(input.id);
-      return deletionReceipt(removed && existing ? [existing] : []);
+      const result = deletionReceipt(removed && existing ? [existing] : []);
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: result.removed,
+        scope: "id",
+      });
+      return result;
     }
 
     if (input.query && input.userId) {
@@ -214,7 +252,14 @@ export class Memory {
     if (input.userId) {
       const existing = await this.storage.listByUser(input.userId);
       await this.storage.deleteByUser(input.userId);
-      return deletionReceipt(existing);
+      const result = deletionReceipt(existing);
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: result.removed,
+        scope: "user",
+      });
+      return result;
     }
 
     throw new Error("delete() requires an id, a userId, or a userId+query");
@@ -227,11 +272,26 @@ export class Memory {
     await this.ensureReady();
     const decision = await classifyForget(this.llm, input.utterance);
     if (!decision.forget) {
-      return deletionReceipt([]);
+      const result = deletionReceipt([]);
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: 0,
+        scope: "semantic",
+      });
+      return result;
     }
     if (decision.query === "*") {
-      const result = await this.delete({ userId: input.userId });
-      return { ...result, query: "*" };
+      const existing = await this.storage.listByUser(input.userId);
+      await this.storage.deleteByUser(input.userId);
+      const result = { ...deletionReceipt(existing), query: "*" };
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: result.removed,
+        scope: "wipe",
+      });
+      return result;
     }
     return this.deleteMatching(input.userId, decision.query);
   }
@@ -256,7 +316,14 @@ export class Memory {
         records.push(hit.memory);
       }
     }
-    return deletionReceipt(records, query);
+    const result = deletionReceipt(records, query);
+    emitDeletion(this.events, result, {
+      type: "delete.locate",
+      at: nowIso(),
+      matched: result.removed,
+      scope: "semantic",
+    });
+    return result;
   }
 
   private async storeFact(
@@ -299,7 +366,14 @@ export class Memory {
       });
 
       const updated = await this.storage.get(decision.id);
-      return requireAdapter(updated ?? undefined, `Updated memory missing: ${decision.id}`);
+      const record = requireAdapter(updated ?? undefined, `Updated memory missing: ${decision.id}`);
+      this.events.emit({
+        type: "memory.updated",
+        at: nowIso(now),
+        id: record.id,
+        kind: factKind(record),
+      });
+      return record;
     }
 
     const record: MemoryRecord = {
@@ -315,6 +389,18 @@ export class Memory {
     };
 
     await this.storage.insert(record);
+    this.events.emit({
+      type: "memory.saved",
+      at: nowIso(now),
+      id: record.id,
+      kind: factKind(record),
+    });
+    this.events.emit({
+      type: "knowledge.registered",
+      at: nowIso(now),
+      id: record.id,
+      kind: factKind(record),
+    });
     return record;
   }
 

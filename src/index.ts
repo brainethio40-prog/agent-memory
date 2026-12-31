@@ -6,9 +6,14 @@ export {
   looksLikeMemoryMeta,
 } from "./core/forget.js";
 export { durationHint, factExpiry, factKind, isExpired } from "./core/time.js";
+export { MemoryEventBus } from "./core/events.js";
 export type {
   AddInput,
   AnswerSource,
+  DeleteLocateScope,
+  MemoryEvent,
+  MemoryEventListener,
+  MemoryEventType,
   DecayOptions,
   DeleteInput,
   DeleteResult,

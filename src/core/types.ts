@@ -105,6 +105,80 @@ export interface RankWeights {
   importance: number;
 }
 
+export type MemoryEventType =
+  | "fact.extracted"
+  | "memory.saved"
+  | "memory.updated"
+  | "memory.searched"
+  | "knowledge.registered"
+  | "lesson.recorded"
+  | "delete.locate"
+  | "delete.store"
+  | "delete.confirm";
+
+export type DeleteLocateScope = "id" | "user" | "semantic" | "wipe";
+
+/**
+ * Activity events for UIs. No private fact text — ids, kinds, and counts only.
+ */
+export type MemoryEvent =
+  | {
+      type: "fact.extracted";
+      at: string;
+      kind: FactKind;
+      count: number;
+    }
+  | {
+      type: "memory.saved";
+      at: string;
+      id: string;
+      kind: FactKind | string;
+    }
+  | {
+      type: "memory.updated";
+      at: string;
+      id: string;
+      kind: FactKind | string;
+    }
+  | {
+      type: "memory.searched";
+      at: string;
+      retrieved: number;
+      kinds: string[];
+    }
+  | {
+      type: "knowledge.registered";
+      at: string;
+      id: string;
+      kind: FactKind | string;
+    }
+  | {
+      type: "lesson.recorded";
+      at: string;
+      id: string;
+    }
+  | {
+      type: "delete.locate";
+      at: string;
+      matched: number;
+      scope: DeleteLocateScope;
+    }
+  | {
+      type: "delete.store";
+      at: string;
+      store: DeleteStoreClear["name"];
+      entries: number;
+      cleared: boolean;
+    }
+  | {
+      type: "delete.confirm";
+      at: string;
+      removed: number;
+      leftover: boolean;
+    };
+
+export type MemoryEventListener = (event: MemoryEvent) => void;
+
 export interface MemoryConfig {
   llm?: LLMAdapter;
   embeddings?: EmbeddingAdapter;
@@ -116,6 +190,8 @@ export interface MemoryConfig {
   extractFacts?: boolean;
   /** Lightly decay memories during search. Default true. */
   autoDecay?: boolean;
+  /** Optional subscriber for the typed activity stream. */
+  onEvent?: MemoryEventListener;
 }
 
 /** Any chat model that can return a completion string. */
