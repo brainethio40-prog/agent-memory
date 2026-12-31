@@ -87,6 +87,7 @@ export class OpenAICompatibleLLM implements LLMAdapter {
               : err instanceof Error
                 ? err.message
                 : String(err),
+            { cause: err },
           );
         }
         await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
