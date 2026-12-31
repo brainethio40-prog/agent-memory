@@ -8,8 +8,10 @@ import { SqliteStorage } from "../../src/adapters/storage/sqlite.js";
 import {
   isWipeAll,
   looksLikeForget,
+  looksLikeForgetClarification,
   looksLikeForgetTheForget,
   looksLikeModelUnlearn,
+  looksLikeVaultQuestion,
 } from "../../src/core/forget.js";
 import { uncertaintyLine } from "../../src/core/time.js";
 import { createMahder, createMemory } from "../../src/core/memory.js";
@@ -35,6 +37,11 @@ describe("forget intent", () => {
       true,
     );
     expect(looksLikeForget("then where did you stored this information")).toBe(false);
+    expect(looksLikeForget("okay remove the information about the department")).toBe(true);
+    expect(looksLikeForgetClarification("I said not Department I see the Border trip")).toBe(true);
+    expect(looksLikeForgetClarification("not that only you have")).toBe(false);
+    expect(looksLikeVaultQuestion("where did you store this information")).toBe(true);
+    expect(looksLikeVaultQuestion("where did you store this kind of information")).toBe(true);
     expect(isWipeAll("forget what I told you about tea")).toBe(false);
     expect(isWipeAll("erase the information i gave you from your memory")).toBe(true);
     expect(looksLikeModelUnlearn("forget your training data about cities")).toBe(true);

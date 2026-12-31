@@ -13,7 +13,7 @@ If they only want you to stop talking about a previous delete request, forget is
 
 /** Talk about deleting/remembering, not a durable user fact. */
 export function looksLikeMemoryMeta(text: string): boolean {
-  return /\b(from (your |my )?memory|stored memor|forget what|erase (the |all )?information|removed \d+|consider it unsaid|cannot delete|delete option|own ability|own harness|harness memory)\b/i.test(
+  return /\b(from (your |my )?memory|stored memor|forget what|erase (the |all )?information|removed \d+|consider it unsaid|cannot delete|delete option|own ability|own harness|harness memory|i('ve| have) removed|no longer (have|appears)|trip fact|forgotten)\b/i.test(
     text,
   );
 }
@@ -32,13 +32,67 @@ export function looksLikeForget(utterance: string): boolean {
   return (
     /\bforget what i (told|gave) you\b/i.test(utterance) ||
     /\bforget about\b/i.test(utterance) ||
-    /\b(erase|wipe|unlearn|forget) (all |everything |this |that |the |my )?(information|memories|facts|what)\b/i.test(
+    /\b(erase|wipe|unlearn|forget|remove|delete) (all |everything |this |that |the |my )?(information|info|memories|facts?|what)\b/i.test(
       utterance,
     ) ||
     /\b(remove|erase|delete) .*(from your memory)\b/i.test(utterance) ||
     /\b(wipe|clear) (my |the |all )?memor/i.test(utterance) ||
     /\berase the information i gave\b/i.test(utterance)
   );
+}
+
+/** Follow-up after a miss, e.g. speech-to-text “department” → “Bahir Dar trip”. */
+export function looksLikeForgetClarification(utterance: string): boolean {
+  return (
+    /\b(i (said|meant)|i see the)\b/i.test(utterance) ||
+    /\bnot \w+[, ]+(i )?(see|mean|said)\b/i.test(utterance) ||
+    /\bthe .{0,40}\btrip\b/i.test(utterance)
+  );
+}
+
+/** User asks where harness memory physically lives. */
+export function looksLikeVaultQuestion(utterance: string): boolean {
+  return /\b(where (did you|do you|is).{0,80}(stored?|keeping|held|saved)|which (database|store|library|index)|from the (library|database|index|structure)|how (do you|is it) (store|delete))\b/i.test(
+    utterance,
+  );
+}
+
+const STOP = new Set([
+  "user",
+  "lives",
+  "live",
+  "likes",
+  "like",
+  "this",
+  "that",
+  "with",
+  "from",
+  "have",
+  "been",
+  "went",
+  "just",
+  "later",
+  "moved",
+]);
+
+/** Distinctive words from deleted facts, for redacting the chat sent to the model. */
+export function forgottenTokens(contents: string[]): string[] {
+  const tokens = new Set<string>();
+  for (const row of contents) {
+    for (const raw of row.toLowerCase().match(/[a-z\u1200-\u137F]{4,}/g) ?? []) {
+      if (!STOP.has(raw)) tokens.add(raw);
+    }
+  }
+  return [...tokens];
+}
+
+export function redactForgotten(text: string, tokens: string[]): string {
+  let next = text;
+  for (const token of tokens) {
+    if (token.length < 4) continue;
+    next = next.replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[forgotten]");
+  }
+  return next;
 }
 
 export function isWipeAll(utterance: string): boolean {

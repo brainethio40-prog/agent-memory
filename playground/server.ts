@@ -8,12 +8,16 @@ import { fileURLToPath } from "node:url";
 import {
   createMahder,
   durationHint,
+  forgottenTokens,
   isLesson,
   isWipeAll,
   looksLikeForget,
+  looksLikeForgetClarification,
   looksLikeForgetTheForget,
   looksLikeMemoryMeta,
   looksLikeModelUnlearn,
+  looksLikeVaultQuestion,
+  redactForgotten,
   MockEmbeddings,
   OpenAICompatibleEmbeddings,
   OpenAICompatibleLLM,
@@ -66,7 +70,18 @@ const embeddings = makeEmbeddings();
 const memory: Memory = createMahder({ llm, embeddings, storage });
 
 const sessions = new Map<string, Array<{ role: "user" | "assistant"; content: string }>>();
-const sessionMeta = new Map<string, { askedExpiry: string[]; pendingWipe: boolean }>();
+type SessionMeta = {
+  askedExpiry: string[];
+  pendingWipe: boolean;
+  pendingForget: boolean;
+  forgottenTokens: string[];
+};
+
+const sessionMeta = new Map<string, SessionMeta>();
+
+function emptyMeta(): SessionMeta {
+  return { askedExpiry: [], pendingWipe: false, pendingForget: false, forgottenTokens: [] };
+}
 
 async function withActivity<T>(fn: () => Promise<T>): Promise<{ value: T; activity: MemoryEvent[] }> {
   const activity: MemoryEvent[] = [];
@@ -235,7 +250,7 @@ async function handleChat(
   const history = persistChat && chatId
     ? chats.history(userId, chatId)
     : (sessions.get(sessionKey) ?? []);
-  const meta = sessionMeta.get(sessionKey) ?? { askedExpiry: [], pendingWipe: false };
+  const meta = sessionMeta.get(sessionKey) ?? emptyMeta();
 
   async function finish(
     reply: string,
@@ -262,6 +277,33 @@ async function handleChat(
     };
   }
 
+  async function applyForget(utterance: string, confirm?: boolean) {
+    const { value: deletion, activity } = await withActivity(() =>
+      memory.forget({ userId, utterance, confirm }),
+    );
+    if (deletion.removed > 0) {
+      meta.pendingForget = false;
+      meta.forgottenTokens = [
+        ...new Set([...meta.forgottenTokens, ...forgottenTokens(deletion.contents)]),
+      ];
+    } else if (!deletion.needsConfirm) {
+      meta.pendingForget = true;
+    }
+    const names = deletion.contents.length
+      ? deletion.contents.map((row) => `“${row}”`).join("; ")
+      : "nothing matching";
+    const reply = deletion.removed
+      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}. I will not use those facts again, including from this chat.`
+      : "I did not find a stored fact matching that. Tell me the topic again in a few words (for example the city or the trip). I will not pretend it is gone until it is actually removed.";
+    return finish(reply, { forgot: Boolean(deletion.removed), deletion, activity });
+  }
+
+  if (options.memoryEnabled && looksLikeVaultQuestion(message)) {
+    const reply =
+      "Personal facts for this account live in the Mahder vault (SQLite) on the playground server. Open Library to see every stored row and delete one. A real forget removes that row and its embedding. I cannot change the base model's training.";
+    return finish(reply, { forgot: false, deletion: null });
+  }
+
   if (options.memoryEnabled && looksLikeForgetTheForget(message)) {
     const kept = history.filter(
       (row) => !looksLikeForget(row.content) && !looksLikeMemoryMeta(row.content),
@@ -277,20 +319,7 @@ async function handleChat(
     /^(yes|y|confirm|ok|okay|do it)\b/i.test(message.trim())
   ) {
     meta.pendingWipe = false;
-    const { value: deletion, activity } = await withActivity(() =>
-      memory.forget({
-        userId,
-        utterance: "erase the information i gave you from your memory",
-        confirm: true,
-      }),
-    );
-    const names = deletion.contents.length
-      ? deletion.contents.map((row) => `“${row}”`).join("; ")
-      : "nothing matching";
-    const reply = deletion.removed
-      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}.`
-      : "Okay. There was nothing left in the vault to remove.";
-    return finish(reply, { forgot: true, deletion, activity });
+    return applyForget("erase the information i gave you from your memory", true);
   }
 
   if (options.memoryEnabled && meta.pendingWipe && /^(no|cancel|stop|don't)\b/i.test(message.trim())) {
@@ -311,16 +340,11 @@ async function handleChat(
         "This will remove every stored personal fact in the vault (not lessons, and not the base model). Reply yes to confirm.";
       return finish(reply, { forgot: false, needsConfirm: true, deletion: null });
     }
-    const { value: deletion, activity } = await withActivity(() =>
-      memory.forget({ userId, utterance: message }),
-    );
-    const names = deletion.contents.length
-      ? deletion.contents.map((row) => `“${row}”`).join("; ")
-      : "nothing matching";
-    const reply = deletion.removed
-      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}.`
-      : "Okay. There was nothing matching that in the vault.";
-    return finish(reply, { forgot: true, deletion, activity });
+    return applyForget(message);
+  }
+
+  if (options.memoryEnabled && meta.pendingForget && looksLikeForgetClarification(message)) {
+    return applyForget(`forget what I told you about ${message}`);
   }
 
   const { value: turn, activity } = await withActivity(async () => {
@@ -358,7 +382,7 @@ async function handleChat(
             .join("\n");
 
     const transcript = [...history.slice(-12), { role: "user" as const, content: message }]
-      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${redactForgotten(m.content, meta.forgottenTokens)}`)
       .join("\n");
 
     const early = history.length < 4;
@@ -389,6 +413,8 @@ Current date and time: ${clock}
 - Do not dump a list of memories on a greeting. Greet briefly.
 - If a recalled fact is marked EXPIRED, answer with honest uncertainty about that fact only.
 - Do not invent personal facts the user did not tell you. Never mention scores, ids, or similarity.
+- Never claim you deleted a memory. Only the harness can delete. If something was forgotten, the chat text may show [forgotten] — do not restore or name those topics.
+- Personal facts live in the Mahder Library (SQLite vault). You can tell the user to open Library. Do not say you cannot see storage.
 ${casual ? "- The user did not ask a question. If one stored fact is clearly relevant, mention it once (push). Do not dump a list." : "- Answer the question. You may pull stored facts that match it."}
 ${mayAsk ? `You may ask once when this temporary state ends: ${pendingExpiry[0]?.memory.content}` : "Do not ask extra questions."}
 ${repeatLesson}
