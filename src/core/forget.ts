@@ -16,7 +16,7 @@ If they only want you to stop talking about a previous delete request, forget is
 
 /** Talk about deleting/remembering, not a durable user fact. */
 export function looksLikeMemoryMeta(text: string): boolean {
-  return /\b(from (your |my )?memory|stored memor|forget what|erase (the |all )?information|removed \d+|consider it unsaid|cannot delete|delete option|own ability|own harness|harness memory|i('ve| have) removed|no longer (have|appears)|trip fact|forgotten)\b/i.test(
+  return /\b(from (your |my )?memory|stored memor|forget what|erase (the |all )?information|removed \d+|consider it unsaid|cannot delete|delete option|own ability|own harness|harness memory|i('ve| have) removed|no longer (have|appears)|trip fact|forgotten|keep (just|only) (your |my )?name|not stored|removed from memory|on file)\b/i.test(
     text,
   );
 }
@@ -36,7 +36,8 @@ export function looksLikeForget(utterance: string): boolean {
     /\bforget what i (told|gave) you\b/i.test(utterance) ||
     /\bforget about\b/i.test(utterance) ||
     /\bforget (them|those|it|this|that)\b/i.test(utterance) ||
-    /\bforget everything\b/i.test(utterance) ||
+    /\bforget (every|all|everything)\b/i.test(utterance) ||
+    /\bforget .{0,80}\b(information|info|memor(?:y|ies)|facts?)\b/i.test(utterance) ||
     /\bkeep only (my )?name\b/i.test(utterance) ||
     /\b(erase|wipe|unlearn|forget|remove|delete) (all |everything |this |that |the |my )?(information|info|memories|facts?|what)\b/i.test(
       utterance,

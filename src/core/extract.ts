@@ -59,7 +59,11 @@ function normalizeFact(item: unknown, source: string): ExtractedFact | null {
   if (typeof record.content !== "string" || record.content.trim() === "") {
     return null;
   }
-  if (/\b(memory library|where stored information|harness memory|from your memory)\b/i.test(record.content)) {
+  if (
+    /\b(memory library|where stored information|harness memory|from your memory|not stored|removed from memory|on file|place of residence is not)\b/i.test(
+      record.content,
+    )
+  ) {
     return null;
   }
 

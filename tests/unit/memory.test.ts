@@ -44,6 +44,8 @@ describe("forget intent", () => {
     expect(looksLikeForget("okay remove the information about the department")).toBe(true);
     expect(looksLikeForget("forget them")).toBe(true);
     expect(looksLikeForget("forget everything about me except my name")).toBe(true);
+    expect(looksLikeForget("ok forget every information about me except my name")).toBe(true);
+    expect(exceptFromForget("ok forget every information about me except my name")).toBe("name");
     expect(isWipeAll("forget everything about me except my name")).toBe(false);
     expect(exceptFromForget("forget everything about me except my name")).toBe("name");
     expect(looksLikeForgetClarification("I said not Department I see the Border trip")).toBe(true);
@@ -231,7 +233,7 @@ describe("Memory", () => {
     });
     const result = await memory.forget({
       userId: "u1",
-      utterance: "forget everything about me except my name",
+      utterance: "ok forget every information about me except my name",
     });
     expect(result.removed).toBeGreaterThan(0);
     expect(result.contents.join(" ")).not.toMatch(/name is Aymen/i);

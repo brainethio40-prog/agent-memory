@@ -11,6 +11,7 @@ import {
   forgottenTokens,
   isLesson,
   isWipeAll,
+  exceptFromForget,
   looksLikeForget,
   looksLikeForgetClarification,
   looksLikeForgetThem,
@@ -348,6 +349,10 @@ async function handleChat(
     const reply =
       "I can only delete facts stored in this harness. I cannot change the base model's training or core knowledge.";
     return finish(reply, { forgot: false, deletion: { refused: "model-training" } });
+  }
+
+  if (options.memoryEnabled && /\bforget\b/i.test(message) && exceptFromForget(message)) {
+    return applyForget(message);
   }
 
   if (options.memoryEnabled && looksLikeForget(message)) {
