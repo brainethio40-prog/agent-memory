@@ -6,12 +6,14 @@ import { MockEmbeddings } from "../../src/adapters/embeddings/mock.js";
 import { InMemoryStorage } from "../../src/adapters/storage/memory.js";
 import { SqliteStorage } from "../../src/adapters/storage/sqlite.js";
 import {
+  factMatchesForgetTopic,
   isWipeAll,
   looksLikeForget,
   looksLikeForgetClarification,
   looksLikeForgetTheForget,
   looksLikeModelUnlearn,
   looksLikeVaultQuestion,
+  topicFromForget,
 } from "../../src/core/forget.js";
 import { uncertaintyLine } from "../../src/core/time.js";
 import { createMahder, createMemory } from "../../src/core/memory.js";
@@ -42,6 +44,12 @@ describe("forget intent", () => {
     expect(looksLikeForgetClarification("not that only you have")).toBe(false);
     expect(looksLikeVaultQuestion("where did you store this information")).toBe(true);
     expect(looksLikeVaultQuestion("where did you store this kind of information")).toBe(true);
+    expect(topicFromForget("now forget about i am moving to harar")).toMatch(/moving to harar/i);
+    expect(factMatchesForgetTopic("User plans to move to Harar in 2-3 weeks", "moving to harar")).toBe(
+      true,
+    );
+    expect(factMatchesForgetTopic("User's name is Aymen Ahmedin", "moving to harar")).toBe(false);
+    expect(factMatchesForgetTopic("User lives in Addis Ababa", "moving to harar")).toBe(false);
     expect(isWipeAll("forget what I told you about tea")).toBe(false);
     expect(isWipeAll("erase the information i gave you from your memory")).toBe(true);
     expect(looksLikeModelUnlearn("forget your training data about cities")).toBe(true);
@@ -183,6 +191,36 @@ describe("Memory", () => {
     expect(result.removed).toBeGreaterThan(0);
     expect(result.contents.join(" ")).toMatch(/tea/i);
     expect(await memory.search({ userId: "u1", query: "tea" })).toHaveLength(0);
+    await memory.close();
+  });
+
+  it("forgets only the named topic and leaves other facts", async () => {
+    const memory = setup();
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    await memory.add({ userId: "u1", content: "User: I lives in Paris." });
+    const result = await memory.forget({
+      userId: "u1",
+      utterance: "forget about tea",
+    });
+    expect(result.contents.join(" ")).toMatch(/tea/i);
+    expect(result.contents.join(" ")).not.toMatch(/Paris/i);
+    expect(result.removed).toBe(1);
+    expect((await memory.search({ userId: "u1", query: "Paris" }))[0]?.memory.content).toMatch(/Paris/);
+    await memory.close();
+  });
+
+  it("does not wipe the vault for remove this information without a topic", async () => {
+    const memory = setup();
+    await memory.add({ userId: "u1", content: "User: I like tea." });
+    const result = await memory.forget({
+      userId: "u1",
+      utterance: "remove this information from your memory",
+    });
+    expect(result.needsConfirm).toBe(true);
+    expect(result.removed).toBe(0);
+    expect(await memory.search({ userId: "u1", query: "tea" }).then((hits) => hits.length)).toBeGreaterThan(
+      0,
+    );
     await memory.close();
   });
 

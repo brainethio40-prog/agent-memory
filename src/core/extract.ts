@@ -9,8 +9,9 @@ Return JSON only: an array of objects:
 kind is "durable" for lasting identity, preferences, and history.
 kind is "temporary" for travel, current location, short plans, or moods.
 For temporary facts set durationHint (e.g. "2-3 weeks") and expiresAt as ISO 8601 when the user named an end time; otherwise expiresAt is null.
+Never change the user's time unit: weeks stay weeks, not years or months.
 Keep facts about people, preferences, places, goals, constraints, and corrections.
-Skip greetings, filler, one-off chit-chat, and talk about deleting/forgetting memories or how the assistant works.
+Skip greetings, filler, one-off chit-chat, talk about deleting/forgetting memories, how the assistant works, and talk about the memory library or where facts are stored.
 If nothing should be remembered, return [].`;
 
 /** Pull key facts out of raw conversation text with the LLM. */
@@ -29,11 +30,21 @@ export async function extractFacts(
   }
 
   return parsed
-    .map((item) => normalizeFact(item))
+    .map((item) => normalizeFact(item, content))
     .filter((fact): fact is ExtractedFact => fact !== null);
 }
 
-function normalizeFact(item: unknown): ExtractedFact | null {
+function preserveTimeUnit(source: string, text: string): string {
+  if (/\bweeks?\b/i.test(source) && /\byears?\b/i.test(text)) {
+    return text.replace(/\byears?\b/gi, "weeks");
+  }
+  if (/\bdays?\b/i.test(source) && /\b(weeks?|years?)\b/i.test(text) && !/\bdays?\b/i.test(text)) {
+    return text.replace(/\b(weeks?|years?)\b/gi, "days");
+  }
+  return text;
+}
+
+function normalizeFact(item: unknown, source: string): ExtractedFact | null {
   if (!item || typeof item !== "object") {
     return null;
   }
@@ -46,6 +57,9 @@ function normalizeFact(item: unknown): ExtractedFact | null {
     durationHint?: unknown;
   };
   if (typeof record.content !== "string" || record.content.trim() === "") {
+    return null;
+  }
+  if (/\b(memory library|where stored information|harness memory|from your memory)\b/i.test(record.content)) {
     return null;
   }
 
@@ -61,8 +75,14 @@ function normalizeFact(item: unknown): ExtractedFact | null {
       : null;
   const durationHint =
     typeof record.durationHint === "string" && record.durationHint.trim() !== ""
-      ? record.durationHint.trim()
+      ? preserveTimeUnit(source, record.durationHint.trim())
       : null;
 
-  return { content: record.content.trim(), importance, kind, expiresAt, durationHint };
+  return {
+    content: preserveTimeUnit(source, record.content.trim()),
+    importance,
+    kind,
+    expiresAt,
+    durationHint,
+  };
 }

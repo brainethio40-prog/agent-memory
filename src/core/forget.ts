@@ -8,6 +8,9 @@ Return JSON only:
 or
 {"forget":true,"query":"short search phrase for the facts to remove"}
 If they say forget everything about them, use query "*".
+If they name a topic, query is ONLY that topic (e.g. "moving to Harar"). Do not add their name or home city.
+If they say "this information" without a topic, but the message quotes a fact, query is that quoted fact.
+If there is no topic and no quoted fact, query is "".
 If they are not asking to forget stored facts, forget is false.
 If they only want you to stop talking about a previous delete request, forget is false.`;
 
@@ -73,14 +76,71 @@ const STOP = new Set([
   "just",
   "later",
   "moved",
+  "name",
+  "named",
+  "about",
+  "information",
+  "memory",
+  "vault",
+  "stored",
+  "remembered",
+  "december",
+  "noted",
 ]);
 
-/** Distinctive words from deleted facts, for redacting the chat sent to the model. */
-export function forgottenTokens(contents: string[]): string[] {
+const BOILER =
+  /\b(okay|please|now|just|consider|unsaid|remove|forget|erase|delete|unlearn|this|that|the|information|info|facts?|memor(?:y|ies)|from your (?:memory|vault)|remembered from[^:]*:)\b/gi;
+
+export function topicFromForget(utterance: string): string {
+  const remembered = utterance.match(/remembered from[^:]+:\s*(.+)/i);
+  if (remembered?.[1]?.trim()) {
+    return remembered[1].trim();
+  }
+  const about = utterance.match(/\b(?:about|regarding)\s+(.+)/i);
+  const raw = about?.[1] ?? utterance;
+  return raw.replace(BOILER, " ").replace(/\s+/g, " ").trim();
+}
+
+function termVariants(term: string): string[] {
+  const base = term.replace(/ing$/, "e").replace(/ied$/, "y").replace(/ed$/, "").replace(/s$/, "");
+  return [...new Set([term, base, term.replace(/ing$/, "")])];
+}
+
+export function topicTerms(topic: string): string[] {
+  return [
+    ...new Set(
+      (topic.toLowerCase().match(/[a-z\u1200-\u137F]{3,}/g) ?? []).filter((term) => !STOP.has(term)),
+    ),
+  ];
+}
+
+/** True only when the stored fact is about the named forget topic. */
+export function factMatchesForgetTopic(content: string, topic: string): boolean {
+  const terms = topicTerms(topic);
+  if (terms.length === 0) {
+    return false;
+  }
+  const hay = content.toLowerCase();
+  const hit = (term: string) => termVariants(term).some((variant) => variant.length >= 3 && hay.includes(variant));
+  const required = terms.filter((term) => term.length >= 5);
+  if (required.length > 0) {
+    return required.every(hit);
+  }
+  return terms.every(hit);
+}
+
+/** Distinctive words from deleted facts, skipping words that still exist in kept facts. */
+export function forgottenTokens(contents: string[], kept: string[] = []): string[] {
+  const keep = new Set<string>();
+  for (const row of kept) {
+    for (const raw of row.toLowerCase().match(/[a-z\u1200-\u137F]{4,}/g) ?? []) {
+      keep.add(raw);
+    }
+  }
   const tokens = new Set<string>();
   for (const row of contents) {
     for (const raw of row.toLowerCase().match(/[a-z\u1200-\u137F]{4,}/g) ?? []) {
-      if (!STOP.has(raw)) tokens.add(raw);
+      if (!STOP.has(raw) && !keep.has(raw)) tokens.add(raw);
     }
   }
   return [...tokens];
@@ -127,6 +187,8 @@ export async function classifyForget(
     return { forget: true, query: "*" };
   }
 
+  const heuristic = topicFromForget(utterance);
+
   try {
     const reply = await llm.complete({
       system: FORGET_SYSTEM,
@@ -135,12 +197,14 @@ export async function classifyForget(
     const parsed = parseJsonFromLlm<{ forget?: boolean; query?: string }>(reply);
     if (parsed.forget === true) {
       const query = typeof parsed.query === "string" ? parsed.query.trim() : "";
-      return { forget: true, query: query || utterance };
+      if (query === "*") {
+        return { forget: true, query: heuristic || "" };
+      }
+      return { forget: true, query: topicFromForget(query || heuristic) };
     }
   } catch {
     // Heuristic still deletes; the LLM is only for scoping the query.
   }
 
-  const about = utterance.match(/\b(?:about|regarding)\s+(.+)$/i);
-  return { forget: true, query: about?.[1]?.trim() || utterance };
+  return { forget: true, query: heuristic };
 }

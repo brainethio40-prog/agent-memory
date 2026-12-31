@@ -122,16 +122,34 @@ function ensureThread() {
   return inner;
 }
 
+function uniqueSources(sources) {
+  const seen = new Set();
+  const out = [];
+  for (const source of sources || []) {
+    const key = String(source.line || source.content || "")
+      .toLowerCase()
+      .replace(/^remembered from[^:]+:\s*/, "")
+      .replace(/[^a-z0-9\u1200-\u137F]+/g, " ")
+      .trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(source);
+    if (out.length === 2) break;
+  }
+  return out;
+}
+
 function addMessage(role, text, extra = "", target, sources) {
   const wrap = target || ensureThread();
   const el = document.createElement("div");
   el.className = `msg ${role} ${extra}`.trim();
   if (role === "assistant" && extra !== "error") el.append(renderMd(text));
   else el.textContent = text;
-  if (role === "assistant" && sources?.length) {
+  const cited = uniqueSources(sources);
+  if (role === "assistant" && cited.length) {
     const cite = document.createElement("div");
     cite.className = "sources";
-    for (const s of sources) {
+    for (const s of cited) {
       const p = document.createElement("p");
       p.textContent = s.line || `Remembered from ${(s.savedAt || "").slice(0, 10)}`;
       cite.append(p);
@@ -142,10 +160,10 @@ function addMessage(role, text, extra = "", target, sources) {
     details.append(sum);
     const tech = document.createElement("p");
     tech.className = "tech";
-    tech.textContent = sources
+    tech.textContent = cited
       .map((s) => {
         const d = s.details || s;
-        return `${d.kind || "fact"} · ${d.savedAt || ""} · ${d.id || ""}`;
+        return `${d.kind || "fact"} · ${d.savedAt || ""}`;
       })
       .join("\n");
     details.append(tech);
@@ -176,13 +194,15 @@ function fillRecall(el, hits) {
     return;
   }
   el.hidden = false;
+  const unique = uniqueSources(
+    hits.map((hit) => hit.source || { line: hit.memory?.content || hit.content || "" }),
+  );
   el.innerHTML =
     "<h3>Retrieved for last answer</h3><ol>" +
-    hits
-      .map((hit) => {
-        const line = hit.source?.line || hit.memory?.content || hit.content || "";
-        const expired = hit.expired ? " · not sure if still true" : "";
-        return `<li>${escapeHtml(line)}${expired}</li>`;
+    unique
+      .map((source, i) => {
+        const expired = hits[i]?.expired ? " · not sure if still true" : "";
+        return `<li>${escapeHtml(source.line || "")}${expired}</li>`;
       })
       .join("") +
     "</ol>";

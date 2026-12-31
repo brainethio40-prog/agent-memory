@@ -29,4 +29,21 @@ describe("extractFacts", () => {
       },
     ]);
   });
+
+  it("keeps weeks instead of years when the user said weeks", async () => {
+    const llm = new MockLLM(() =>
+      JSON.stringify([
+        {
+          content: "User plans to move to Harar in 2-3 years",
+          importance: 0.8,
+          kind: "temporary",
+          durationHint: "2-3 years",
+        },
+      ]),
+    );
+    const facts = await extractFacts(llm, "I have a plan to move to harar in 2-to-3 weeks from now");
+    expect(facts[0]?.content).toMatch(/weeks/);
+    expect(facts[0]?.content).not.toMatch(/years/);
+    expect(facts[0]?.durationHint).toBe("2-3 weeks");
+  });
 });

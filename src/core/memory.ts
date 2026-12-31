@@ -7,7 +7,12 @@ import { applyDecay } from "./decay.js";
 import { deletionReceipt } from "./delete-result.js";
 import { emitDeletion, factKinds, MemoryEventBus, nowIso } from "./events.js";
 import { extractFacts } from "./extract.js";
-import { classifyForget, looksLikeForget, looksLikeModelUnlearn } from "./forget.js";
+import {
+  classifyForget,
+  factMatchesForgetTopic,
+  looksLikeForget,
+  looksLikeModelUnlearn,
+} from "./forget.js";
 import { toAnswerSource } from "./source.js";
 import { mergeRankWeights, scoreMemory } from "./rank.js";
 import { reconcileFact } from "./reconcile.js";
@@ -328,6 +333,16 @@ export class Memory {
       });
       return result;
     }
+    if (!decision.query.trim()) {
+      const result = { ...deletionReceipt([]), needsConfirm: true };
+      emitDeletion(this.events, result, {
+        type: "delete.locate",
+        at: nowIso(),
+        matched: 0,
+        scope: "semantic",
+      });
+      return result;
+    }
     return this.deleteMatching(input.userId, decision.query);
   }
 
@@ -367,7 +382,11 @@ export class Memory {
 
   private async deleteMatching(userId: string, query: string): Promise<DeleteResult> {
     const hits = await this.search({ userId, query, limit: 12 });
-    const kept = hits.filter((hit) => hit.score.similarity >= 0.28 || hit.score.total >= 0.35);
+    const kept = hits.filter(
+      (hit) =>
+        factMatchesForgetTopic(hit.memory.content, query) &&
+        (hit.score.similarity >= 0.35 || hit.score.total >= 0.4),
+    );
     const records: MemoryRecord[] = [];
     let failedRemoves = 0;
     for (const hit of kept) {
@@ -394,6 +413,17 @@ export class Memory {
     embedding: number[],
   ): Promise<MemoryRecord> {
     const nearby = await this.storage.searchByEmbedding(input.userId, embedding, 5);
+    const duplicate = nearby.find((item) => {
+      if (isLesson(item.record) !== (fact.kind === "lesson")) {
+        return false;
+      }
+      const a = item.record.content.toLowerCase().replace(/[^a-z\u1200-\u137F]+/g, " ").trim();
+      const b = fact.content.toLowerCase().replace(/[^a-z\u1200-\u137F]+/g, " ").trim();
+      return item.similarity >= 0.95 || (item.similarity >= 0.88 && a === b);
+    });
+    if (duplicate) {
+      return duplicate.record;
+    }
     const decision = await reconcileFact(
       this.llm,
       fact,

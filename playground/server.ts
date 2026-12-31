@@ -281,20 +281,33 @@ async function handleChat(
     const { value: deletion, activity } = await withActivity(() =>
       memory.forget({ userId, utterance, confirm }),
     );
+    if (deletion.needsConfirm) {
+      meta.pendingForget = true;
+      return finish(
+        "Which fact should I remove? Name the topic in a few words (for example “moving to Harar”). I will not wipe the whole vault.",
+        { forgot: false, deletion, activity },
+      );
+    }
     if (deletion.removed > 0) {
       meta.pendingForget = false;
+      const kept = (await listMemories(userId)).map((row) => row.content);
       meta.forgottenTokens = [
-        ...new Set([...meta.forgottenTokens, ...forgottenTokens(deletion.contents)]),
+        ...new Set([
+          ...meta.forgottenTokens,
+          ...forgottenTokens(deletion.contents, kept),
+        ]),
       ];
-    } else if (!deletion.needsConfirm) {
+    } else {
       meta.pendingForget = true;
     }
-    const names = deletion.contents.length
-      ? deletion.contents.map((row) => `“${row}”`).join("; ")
-      : "nothing matching";
+    const names = deletion.contents
+      .slice(0, 3)
+      .map((row) => `“${row.slice(0, 80)}”`)
+      .join("; ");
+    const more = deletion.removed > 3 ? ` (+${deletion.removed - 3} more)` : "";
     const reply = deletion.removed
-      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}: ${names}. I will not use those facts again, including from this chat.`
-      : "I did not find a stored fact matching that. Tell me the topic again in a few words (for example the city or the trip). I will not pretend it is gone until it is actually removed.";
+      ? `Okay, consider it unsaid. Removed ${deletion.removed} ${deletion.removed === 1 ? "memory" : "memories"}${names ? `: ${names}${more}` : ""}.`
+      : "I did not find a stored fact matching that topic. Other facts (name, home city) are still in the vault. Name the topic again if you want a different one gone.";
     return finish(reply, { forgot: Boolean(deletion.removed), deletion, activity });
   }
 
@@ -364,7 +377,7 @@ async function handleChat(
     const casual = !/\?/.test(message) && message.split(/\s+/).length < 18;
     const rawRecalled =
       options.memoryEnabled && !greeting
-        ? await memory.search({ userId, query: message, limit: 6 })
+        ? await memory.search({ userId, query: message, limit: 3 })
         : [];
     const recalled = rawRecalled.filter((hit) => !looksLikeMemoryMeta(hit.memory.content));
     const lessons = looksLikeCorrection(message)
