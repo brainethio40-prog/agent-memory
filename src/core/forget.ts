@@ -32,20 +32,16 @@ export function looksLikeForget(utterance: string): boolean {
   if (looksLikeForgetTheForget(utterance)) {
     return false;
   }
-  return (
-    /\bforget what i (told|gave) you\b/i.test(utterance) ||
-    /\bforget about\b/i.test(utterance) ||
-    /\bforget (them|those|it|this|that)\b/i.test(utterance) ||
-    /\bforget (every|all|everything)\b/i.test(utterance) ||
-    /\bforget .{0,80}\b(information|info|memor(?:y|ies)|facts?)\b/i.test(utterance) ||
-    /\bkeep only (my )?name\b/i.test(utterance) ||
-    /\b(erase|wipe|unlearn|forget|remove|delete) (all |everything |this |that |the |my )?(information|info|memories|facts?|what)\b/i.test(
-      utterance,
-    ) ||
-    /\b(remove|erase|delete) .*(from your memory)\b/i.test(utterance) ||
-    /\b(wipe|clear) (my |the |all )?memor/i.test(utterance) ||
-    /\berase the information i gave\b/i.test(utterance)
-  );
+  if (exceptFromForget(utterance) && /\b(forget|delete|erase|remove|wipe)\b/i.test(utterance)) {
+    return true;
+  }
+  const hasAction = /\b(forget|delete|erase|remove|wipe|unlearn|clear)\b/i.test(utterance);
+  const hasObject =
+    /\b(informations?|info|memor(?:y|ies)|facts?|everything|them|those)\b/i.test(utterance) ||
+    /\bforget (every|all|about|it|this|that)\b/i.test(utterance) ||
+    /\bwhat i (told|gave) you\b/i.test(utterance) ||
+    /\bkeep only (my )?name\b/i.test(utterance);
+  return hasAction && hasObject;
 }
 
 export function looksLikeForgetThem(utterance: string): boolean {
@@ -178,7 +174,7 @@ export function isWipeAll(utterance: string): boolean {
     return false;
   }
   return (
-    /\b(forget|erase|wipe|clear|unlearn|delete)\b[\s\S]{0,80}\b(everything|all (of )?(my |the )?(information|facts|memories|data))\b/i.test(
+    /\b(forget|erase|wipe|clear|unlearn|delete|remove)\b[\s\S]{0,80}\b(everything|every|all)\b/i.test(
       utterance,
     ) ||
     /\b(erase|forget|wipe) (the information i gave|what i (told|gave) you)\b/i.test(utterance) ||

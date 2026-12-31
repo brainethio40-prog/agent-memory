@@ -316,7 +316,7 @@ async function handleChat(
     return finish(reply, { forgot: Boolean(deletion.removed), deletion, activity });
   }
 
-  if (options.memoryEnabled && looksLikeVaultQuestion(message)) {
+  if (options.memoryEnabled && looksLikeVaultQuestion(message) && !looksLikeForget(message)) {
     const reply =
       "Personal facts for this account live in the Mahder vault (SQLite) on the playground server. Open Library to see every stored row and delete one. A real forget removes that row and its embedding. I cannot change the base model's training.";
     return finish(reply, { forgot: false, deletion: null });
@@ -351,11 +351,10 @@ async function handleChat(
     return finish(reply, { forgot: false, deletion: { refused: "model-training" } });
   }
 
-  if (options.memoryEnabled && /\bforget\b/i.test(message) && exceptFromForget(message)) {
-    return applyForget(message);
-  }
-
   if (options.memoryEnabled && looksLikeForget(message)) {
+    if (exceptFromForget(message)) {
+      return applyForget(message);
+    }
     if (looksLikeForgetThem(message)) {
       if (!meta.lastIds.length) {
         return finish(
@@ -366,10 +365,7 @@ async function handleChat(
       return applyForget(message, false, meta.lastIds);
     }
     if (isWipeAll(message)) {
-      meta.pendingWipe = true;
-      const reply =
-        "This will remove every stored personal fact in the vault (not lessons, and not the base model). Reply yes to confirm.";
-      return finish(reply, { forgot: false, needsConfirm: true, deletion: null });
+      return applyForget(message, true);
     }
     return applyForget(message);
   }

@@ -45,6 +45,8 @@ describe("forget intent", () => {
     expect(looksLikeForget("forget them")).toBe(true);
     expect(looksLikeForget("forget everything about me except my name")).toBe(true);
     expect(looksLikeForget("ok forget every information about me except my name")).toBe(true);
+    expect(looksLikeForget("delete all my informations")).toBe(true);
+    expect(isWipeAll("delete all my informations")).toBe(true);
     expect(exceptFromForget("ok forget every information about me except my name")).toBe("name");
     expect(isWipeAll("forget everything about me except my name")).toBe(false);
     expect(exceptFromForget("forget everything about me except my name")).toBe("name");
